@@ -44,7 +44,7 @@ When the Flip starts, its stock system finds BananaOS on the card and hands over
 
 ## Get it
 
-There's no public download yet: ask the team for the test build, `banana-mmflip-<version>.zip`.
+Download `banana-mmflip-<version>.zip` from [Releases](https://github.com/Bananalinux/BananaOS-MiniFlip/releases). It is a test build: expect rough edges.
 
 You need:
 
