@@ -362,7 +362,8 @@ def header(title, icon_name, num, total, sub):
     plate = prect(46, 46, 4, YELLOW, BLACK)
     ImageDraw.Draw(plate).rectangle([3, 36, 42, 42], fill=YELLOW_DARK)
     plate.alpha_composite(prect(38, 38, 3, CARD, BLACK), (4, 2))
-    plate.alpha_composite(banana(32) if icon_name == "banana" else icon(icon_name), (7, 5))
+    ic = banana(32) if icon_name == "banana" else icon(icon_name)
+    plate.alpha_composite(ic.resize((32, 32), Image.NEAREST) if ic.width > 32 else ic, (7, 5))     # some icons are 64
     out.alpha_composite(drop(up(plate, 2), 6), (16, 14))
     x = 136
     t = word([(title.upper(), CREAM, CREAM_DARK)], s=5, shadow=4)
@@ -697,6 +698,121 @@ def flasher(shot):
     return out
 
 
+# ---- the Miyoo Mini Flip (this repository's README, --flip) -------------------------------------------------------
+
+def miniflip(screen, k=4, lid_only=False):
+    """The Mini Flip open, as the boot animation draws it: one screen in the lid, the d-pad, A B X Y, MENU and SELECT
+    START below. The screen is the menu's 752 x 560 grab shown at half size, its 376 x 280 canvas pixel for pixel."""
+    body, rim, dark = (34, 33, 40, 255), (70, 66, 76, 255), (20, 19, 24, 255)
+    sw, sh, m, hinge = 94, 70, 6, 6
+    w, lid, base = sw + m * 2, sh + m * 2 + 4, 84
+    art = Image.new("RGBA", (w, lid + hinge + base), CLEAR)
+    art.alpha_composite(prect(w, lid, 4, body, rim), (0, 0))
+    art.alpha_composite(prect(w, base, 4, body, rim), (0, lid + hinge))
+    d = ImageDraw.Draw(art)
+    d.rectangle([8, lid - 1, w - 9, lid + hinge], fill=dark)                        # the hinge's barrel and pins
+    d.rectangle([8, lid + 1, 20, lid + hinge - 2], fill=rim)
+    d.rectangle([w - 21, lid + 1, w - 9, lid + hinge - 2], fill=rim)
+    d.rectangle([m - 2, m - 2, m + sw + 1, m + sh + 1], fill=BLACK)                 # the bezel
+    for x in (w // 2 - 22, w // 2 + 21):                                            # the lid's two screws
+        d.rectangle([x - 1, lid - 5, x, lid - 4], fill=dark)
+    y0 = lid + hinge
+    d.rectangle([w // 2 - 3, y0 + 7, w // 2 + 2, y0 + 10], fill=dark)               # MENU
+    cx, cy = 26, y0 + 34                                                            # the d-pad in its well
+    d.ellipse([cx - 15, cy - 15, cx + 15, cy + 15], fill=(28, 27, 33, 255))
+    d.rectangle([cx - 11, cy - 3, cx + 11, cy + 3], fill=BLACK)
+    d.rectangle([cx - 3, cy - 11, cx + 3, cy + 11], fill=BLACK)
+    d.rectangle([cx - 10, cy - 2, cx + 10, cy + 2], fill=(46, 44, 52, 255))
+    d.rectangle([cx - 2, cy - 10, cx + 2, cy + 10], fill=(46, 44, 52, 255))
+    bx = w - 27                                                                     # A B X Y, A on the right
+    d.ellipse([bx - 15, cy - 15, bx + 15, cy + 15], fill=(28, 27, 33, 255))
+    for dx, dy in ((0, -9), (9, 0), (0, 9), (-9, 0)):
+        d.ellipse([bx + dx - 4, cy + dy - 4, bx + dx + 4, cy + dy + 4], fill=BLACK)
+        d.ellipse([bx + dx - 3, cy + dy - 3, bx + dx + 3, cy + dy + 3], fill=(46, 44, 52, 255))
+    for i in range(3):                                                              # the speaker
+        for j in range(3):
+            d.point((w // 2 - 3 + i * 3, y0 + 54 + j * 3), fill=dark)
+    for x in (w // 2 - 9, w // 2 + 5):                                              # SELECT and START
+        d.rectangle([x, y0 + 70, x + 4, y0 + 73], fill=BLACK)
+    d.rectangle([w - 3, y0 + 20, w - 2, y0 + 22], fill=GREEN)                       # the power light
+    out = up(art.crop((0, 0, w, lid + 3)) if lid_only else art, k)
+    out.alpha_composite(screen.convert("RGBA").resize((sw * k, sh * k), Image.NEAREST if sw * k * 2 == screen.width
+                                                      else Image.LANCZOS), (m * k, m * k))
+    for t, x in () if lid_only else (("MENU", w // 2), ("SELECT", w // 2 - 7), ("START", w // 2 + 7)):  # the labels, as the shell's print
+        lb = text(t, GREY, 1)
+        out.alpha_composite(lb, (x * k - lb.width // 2, (y0 + (13 if t == "MENU" else 76)) * k))
+    return out
+
+
+FLIP_RELEASE = "EARLY TEST"
+
+
+def flip_banner(grabs):
+    """The wordmark and what it is, left; the menu's home screen at its own 752 x 560, right, in a thin frame."""
+    k = 4
+    W, H = 1600, 840
+    out = up(dot_grid(W // k, H // k, 3, BG, (25, 24, 31, 255)), k)
+    scr = Image.open(f"{grabs}/home-home-top.png").convert("RGBA")
+    frame = up(prect((scr.width + 16) // k, (scr.height + 16) // k, 3, BLACK, LINE), k)
+    frame.alpha_composite(scr, (8, 8))
+    sx, sy = W - frame.width - 72, (H - frame.height) // 2
+    out.alpha_composite(drop(frame, 16), (sx, sy))
+    x = 72
+    out.alpha_composite(up(banana(32), 4), (x, 92))
+    out.alpha_composite(up(word([("BANANA", BANANA_LIGHT, BANANA_DARK), ("OS", WHITE, CREAM_DARK)]), 8), (x, 248))
+    y = 352
+    for line in ("A light system for", "the Miyoo Mini Flip"):
+        out.alpha_composite(text(line, CREAM, 5), (x + 2, y))
+        y += 58
+    d = ImageDraw.Draw(out)
+    d.rectangle([x + 2, y + 6, x + 474, y + 13], fill=LINE)
+    d.rectangle([x + 2, y + 6, x + 130, y + 13], fill=YELLOW)
+    y += 40
+    cx = x + 2
+    for t, fg, bg, br in ((FLIP_RELEASE, BLACK, YELLOW, YELLOW_DARK), ("PROOF OF CONCEPT", CREAM, CARD, LINE),
+                          ("GBA", CREAM, CARD, LINE)):
+        c = chip(t, fg, bg, br, 4, 3)
+        out.alpha_composite(c, (cx, y))
+        cx += c.width + 14
+    y += 92
+    for line in ("An early proof of concept.", "Game Boy Advance only, for now.", "Runs from the microSD card."):
+        out.alpha_composite(text(line, GREY, 3), (x + 2, y))
+        y += 36
+    return out
+
+
+FLIP_SHOTS = [  # (grab, caption): banana-ui's headless renders at 752 x 560 (ui/tests/flip-theme.sh's screens)
+    ("su-language-s", "First boot: the setup, one step a screen"),
+    ("home-home", "Home: Favourites, Game Boy Advance, Recently played"),
+    ("home-shelf", "The GBA shelf: box art, play time, favourites"),
+    ("home-gamepage", "X on a game: its options, box art and achievements"),
+    ("home-search", "Search: SELECT and type a name"),
+    ("set-groups", "Settings: six groups as tiles"),
+    ("gba-gbapage", "Game Boy Advance: border, colours, buttons"),
+    ("set-look", "Look & sound: volume, brightness, theme, clock"),
+    ("vol-volume", "The volume keys, with their pop-up"),
+]
+
+FLIP_HEADERS = [  # (file, title, icon, subtitle)
+    ("what", "What it is", "banana", "Lightweight Linux for the Miyoo Mini Flip"),
+    ("install", "Get it", "cart", "Install, update and remove"),
+    ("tour", "A tour", "picture", "The menu on the Flip's 752 x 560 screen"),
+    ("gba", "Game Boy Advance", "gba", "Two cores, a border, your saves"),
+    ("hardware", "Built for it", "handheld", "The lid, the power button and the battery"),
+    ("status", "Status", "tools", "An early proof of concept"),
+    ("credits", "Credits", "fav", "Built on community work"),
+]
+
+
+def flip_art(grabs, out):
+    os.makedirs(out, exist_ok=True)
+    flip_banner(grabs).save(f"{out}/banner.png", optimize=True)
+    for i, (f, t, ic, sub) in enumerate(FLIP_HEADERS):
+        header(t, ic, i + 1, len(FLIP_HEADERS), sub.replace(" x ", " X ")).save(f"{out}/h-{f}.png", optimize=True)
+    for g, _ in FLIP_SHOTS:
+        drop(miniflip(Image.open(f"{grabs}/{g}-top.png"), 4, lid_only=True), 8).save(f"{out}/shot-{g}.png", optimize=True)
+
+
 SHOTS = ["home", "library", "options", "settings", "nds", "zh-home", "zh-settings", "game", "game-menu", "store",
          "light", "carts"]
 HEADERS = [  # (file, title, icon, subtitle)
@@ -714,7 +830,11 @@ HEADERS = [  # (file, title, icon, subtitle)
     ("credits", "Credits", "fav", "Built on community work"),
 ]
 
-if __name__ == "__main__" and sys.argv[1] == "--banner":
+if __name__ == "__main__" and sys.argv[1] == "--flip":
+    # tools/make-readme-art.py --flip <grabs dir> <out dir>: the Mini Flip's README pictures, from banana-ui's
+    # headless renders at 752 x 560 (<name>-top.png, as ui/tests/flip-theme.sh writes them)
+    flip_art(sys.argv[2], sys.argv[3])
+elif __name__ == "__main__" and sys.argv[1] == "--banner":
     # tools/make-readme-art.py --banner <grabs dir> <out dir>: only banner.png, from <grabs dir>/home-{top,bot}.png
     os.makedirs(sys.argv[3], exist_ok=True)
     banner(sys.argv[2]).save(f"{sys.argv[3]}/banner.png", optimize=True)
