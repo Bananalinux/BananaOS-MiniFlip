@@ -1507,6 +1507,14 @@ check "$("$L/run-easy" nothing /g.chd 2>/dev/null; echo $?)" "2" "run-easy start
 out=$(sh "$R/tools/check-launcher-exec.sh" "$R/system/rootfs" 2>&1); rc=$?
 check "$rc" "0" "every program the image ships can be started: ${out:-all executable}"
 check "$(BANANA_BOARD=rgds-plus "$L/board" 2>/dev/null)" "rgds-plus" "the board helper started as a program"
+# the Miyoo Mini Flip: its stock kernel's model is the SoC's (every SSD202D handheld's), the lid's input device tells it
+printf 'INFINITY2M SSC011A-S01A-S' > "$T/flip-model"; : > "$T/flip-none"
+printf 'N: Name="soc:gpio_keys"\nH: Handlers=kbd event0\n\nN: Name="hall wake key"\nH: Handlers=kbd event1\n' > "$T/flip-inputs"
+printf 'N: Name="soc:gpio_keys"\nH: Handlers=kbd event0\n' > "$T/flip-nolid"
+check "$(env -u BANANA_BOARD "$L/board" "$T/flip-none" "$T/flip-model" "$T/flip-none" "$T/flip-inputs")" "mmflip" "the board helper: an SSD202D with a lid is the Flip"
+check "$(env -u BANANA_BOARD "$L/board" "$T/flip-none" "$T/flip-model" "$T/flip-none" "$T/flip-nolid")" "" "the board helper: an SSD202D without a lid is not"
+printf 'mmflip\n' > "$T/flip-board"
+check "$(env -u BANANA_BOARD "$L/board" "$T/flip-board" "$T/flip-none" "$T/flip-none" "$T/flip-none")" "mmflip" "the board helper: mmflip named in the board file"
 
 echo "run-retroarch: ColecoVision / core failure reason surfaced from retroarch.log (non-lease and lease)"
 RCV=$T/rcv; mkdir -p "$RCV/data/banana" "$RCV/data/roms/coleco" "$RCV/data/roms/gameandwatch" "$RCV/run/banana" "$RCV/lx" "$RCV/lr" "$RCV/etc" "$RCV/bin"
@@ -1597,6 +1605,36 @@ check "$(gwr "$GWL/roms/gnw_ball.zip")" "0 mame gnw_ball" "run-gw: MAME .zip sti
 check "$(gwr "$GWL/roms/GNW_BALL.ZIP")" "0 mame gnw_ball" "run-gw: uppercase MAME .ZIP launches mame-gnw with lowercase set name"
 check "$(gwr "$GWL/roms/Unknown.zip")" "1 " "run-gw: unknown .zip (neither MAME nor .mgw) fails with exit 1"
 check "$(grep -c "MAME doesn't know Unknown" "$GWL/err")" "1" "run-gw: unknown .zip writes error to stderr for banana-ui"
+
+echo "run-bananafront-flip: the Miyoo Mini Flip's games, Settings > Games > the system's page"
+FC=$T/flipcard; mkdir -p "$FC/banana" "$FC/cores" "$FC/run" "$FC/bin"
+touch "$FC/cores/gpsp_libretro.so" "$FC/cores/bananagba_libretro.so"
+printf '#!/bin/sh\nprintf "%%s\\n" "$@" > "%s/args"\nprintf "%%s" "$BANANAFRONT_ROM_CACHE" > "%s/romcache"\n' "$FC" "$FC" > "$FC/bin/bananafront"; chmod +x "$FC/bin/bananafront"
+# flip <settings.conf lines>: the launcher's arguments to BananaFront, one a line
+flip() {
+    printf '%s\n' "$@" > "$FC/banana/settings.conf"; rm -f "$FC/args"
+    BANANA_ROOT=$FC BANANA_LIBRETRO=$FC/cores BANANAFRONT_BIN=$FC/bin/bananafront BANANA_BORDERS=$R/system/rootfs/usr/share/banana/borders \
+        BANANA_LIBEXEC=$L BANANA_RUN=$FC/run BANANA_SYSTEM=gba sh "$L/run-bananafront-flip" gpsp /roms/gba/a.gba 2>/dev/null
+    cat "$FC/args" 2>/dev/null
+}
+check "$(flip 'ra_border.gba = on' | grep -A1 -x -- --border | tail -n 1)" "$R/system/rootfs/usr/share/banana/borders/752x560/flip/gba.png" "Screen border on: the Flip's GBA border"
+check "$(flip 'ra_border.gba = on' | grep -A1 -x -- --border-rect | tail -n 1)" "16,0,720,480" "Screen border on: the game in its hole, 720 x 480 at the top"
+check "$(flip 'ra_border.gba = off' | grep -c -x -- --border)" "0" "Screen border off: none"
+check "$(flip | grep -c -x -- --border)" "1" "Screen border not set: on (the Flip's look)"
+check "$(flip 'core.gba = bananagba' | tail -n 2 | head -n 1)" "$FC/cores/bananagba_libretro.so" "the core the page picked"
+check "$(flip | tail -n 2 | head -n 1)" "$FC/cores/gpsp_libretro.so" "no core picked: the one named"
+flip 'core.gba = bananagba' 'ra_colour.gba = on' > /dev/null
+check "$(cat "$FC/retroarch/config/mGBA/mGBA.opt" 2>/dev/null)" 'mgba_color_correction = "Auto"' "Colour correction on: BananaGBA's (mGBA's) option, in the folder --config names"
+check "$(flip | grep -A1 -x -- --config | tail -n 1)" "$FC/retroarch/config" "--config: the card's core options"
+echo /roms/gba/a.gba > "$FC/run/resume-once"
+check "$(flip | grep -c -x -- --resume-load) $(test -f "$FC/run/resume-once" && echo kept || echo taken)" "1 taken" "after flipd's Power off after sleeping: the automatic state loaded, once"
+check "$(flip | grep -c -x -- --resume-load)" "0" "the next start: not loaded"
+mkdir -p "$FC/saves/gpSP"; echo save > "$FC/saves/gpSP/a.srm"; flip > /dev/null
+check "$(cat "$FC/saves/gba/a.srm" 2>/dev/null) $(cat "$FC/saves/gpSP/a.srm")" "save save" "a save in gpSP's own folder (the Flip's first tests'): copied into saves/gba, left where it was"
+check "$(flip | grep -A1 -x -- --save-dir | tail -n 1)" "$FC/saves/gba" "the saves: the one GBA folder"
+# (a zipped game's copy in /tmp, memory, beside the menu: the kernel killed the menu mid-game on the Flip, 2026-12-21)
+mkdir -p "$FC/bananafront/rom-cache"; : > "$FC/bananafront/rom-cache/bananafront-99999-old.gba"; flip > /dev/null
+check "$(cat "$FC/romcache") $(ls "$FC/bananafront/rom-cache" | wc -l)" "$FC/bananafront/rom-cache 0" "a zipped game unpacked on the card (rom-cache), not in memory; what a crashed game left there gone"
 
 echo "launchers-test: $passed passed, $failed failed"
 [ $failed = 0 ]

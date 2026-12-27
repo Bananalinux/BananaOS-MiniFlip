@@ -1,0 +1,60 @@
+#!/bin/sh
+# A game on the Miyoo Mini Flip (the board mmflip) in BananaFront: the Flip's systems.conf runs this, as the RG DS's
+# runs run-bananafront (which is that board's: its two panels, KMS, the shaders, the game panel). Here the one panel
+# (fbdev, the game at 3x in the 720 x 480 at the top), MI AO's sound, and Settings > Games > the system's page:
+#   Screen border (ra_border.<system>)          the Flip's border in the 80 rows under the game (unset: on), else black
+#   Colour correction (ra_colour.<system>)      the core's own option, written by ra-coreopts as on the RG DS
+#   Swap A and B, Swap X and Y                  read by BananaFront itself (ra_swap_ab.<system>, ra_swap_xy.<system>)
+# (No Picture size: the Flip draws every game at exactly 3x until its scaler does more.)
+#   run-bananafront-flip <core> <rom>       e.g. run-bananafront-flip gpsp /data/roms/gba/game.gba
+#   BANANA_ROOT=<dir>                       the data partition somewhere else than /data (the tests' cards, the test
+#                                           bench); BANANA_BORDERS the borders' folder; BANANAFRONT_BIN another build;
+#                                           BANANA_LIBRETRO the cores' folder; BANANA_LIBEXEC the scripts' (ra-coreopts,
+#                                           gba-seed); BANANAFRONT_STATS a stats file
+DATA=${BANANA_ROOT:-/data}
+BF=${BANANAFRONT_BIN:-/usr/bin/bananafront}
+CORES=${BANANA_LIBRETRO:-/usr/lib/libretro}
+BD=${BANANA_BORDERS:-/usr/share/banana/borders}
+SYS=${BANANA_SYSTEM:-gba}
+CORE=$CORES/$1_libretro.so
+case $1 in /*) CORE=$1 ;; esac          # (tests: a core by its path)
+ROM=$2
+setting() {
+    v=$(sed -n "/^ *$1 *= */{s///;h};\${x;p}" "$DATA/banana/settings.conf" 2>/dev/null)
+    [ -n "$v" ] || v=$(sed -n "/^ *$1 *= */{s///;h};\${x;p}" /etc/banana/settings.conf 2>/dev/null)
+    printf '%s' "$v"
+}
+# the core the system's page picked (core.<system>: gpsp, bananagba), when it is there
+c=$(setting "core.$SYS")
+[ -n "$c" ] && [ "${1#/}" = "$1" ] && [ -f "$CORES/${c}_libretro.so" ] && CORE=$CORES/${c}_libretro.so
+[ -f "$CORE" ] || { echo "run-bananafront-flip: no core $1" >&2; exit 1; }
+X=${BANANA_LIBEXEC:-/usr/libexec/banana}
+# Colour correction: the core's options file, which --config points BananaFront at
+"$X/ra-coreopts" "$SYS" "$CORE" "$ROM"
+# the Game Boy Advance's one save folder for both cores, as on the RG DS: a game with no save there yet gets its newest
+# from a core's own folder (gpSP's, mGBA's: BananaGBA's is mGBA's), the files there left as they are
+[ "$SYS" = gba ] && "$X/gba-seed" "$ROM"
+mkdir -p "$DATA/saves/$SYS" "$DATA/states" "$DATA/screenshots" "$DATA/banana/logs"
+# (--audio-latency 32: MI AO's queue held short, 20-37 ms measured with no dry-outs at 400 MHz, research PHASE1)
+set -- --system "$SYS" --audio-latency 32 --config "$DATA/retroarch/config" --save-dir "$DATA/saves/$SYS" --states "$DATA/states" \
+    --shots "$DATA/screenshots" "$CORE" "$ROM"
+# the Screen border: the system's picture for the Flip's 752 x 560, its hole where the game is. On unless turned off:
+# it is the Flip's look (Settings shows an unset one as On)
+if [ "$(setting "ra_border.$SYS")" != off ] && [ -f "$BD/752x560/flip/$SYS.png" ]; then
+    set -- --border "$BD/752x560/flip/$SYS.png" --border-rect 16,0,720,480 "$@"
+fi
+# the automatic state, after flipd's Power off after sleeping (it keeps the ROM in resume-once): loaded this once
+RUN=${BANANA_RUN:-/run/banana}
+if [ -f "$RUN/resume-once" ] && [ "$(cat "$RUN/resume-once")" = "$ROM" ]; then
+    rm -f "$RUN/resume-once"; set -- --resume-load "$@"
+fi
+[ -n "$BANANAFRONT_STATS" ] && set -- --stats "$BANANAFRONT_STATS" "$@"
+export BANANAFRONT_DATA="$DATA/bananafront"
+# a zipped game unpacked on the card, not in /tmp: that's memory, and a GBA game's 8-32 MB there beside the menu left the
+# Flip (100 MB) too little, the kernel killed the menu mid-game (2026-12-21). What a game that didn't end cleanly left
+# there goes first (only one game runs at a time)
+export BANANAFRONT_ROM_CACHE="$DATA/bananafront/rom-cache"
+mkdir -p "$BANANAFRONT_ROM_CACHE" && rm -f "$BANANAFRONT_ROM_CACHE"/bananafront-*
+L=$DATA/banana/logs
+[ -f "$L/bananafront.log" ] && mv -f "$L/bananafront.log" "$L/bananafront.1.log"
+exec "$BF" "$@" 2> "$L/bananafront.log"

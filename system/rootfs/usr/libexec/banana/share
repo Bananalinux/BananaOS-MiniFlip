@@ -16,6 +16,12 @@ CONF=/run/banana/ksmbd.conf
 DB=/run/banana/ksmbdpwd.db
 # a value from accounts.conf as Settings reads it (spaces around the key and the value, quotes, the last line)
 acct() { sed -n "s/^[ \t]*$1[ \t]*=[ \t]*//p" /data/banana/accounts.conf 2>/dev/null | tail -n 1 | sed 's/[ \t\r]*$//; s/^"\(.*\)"$/\1/'; }
+# the share's name (u) and password (p) as Settings wrote them; a name it didn't write, with a space or a colon: the
+# default instead
+creds() {
+    u=$(acct smb_user); case $u in ''|*[!A-Za-z0-9._-]*) u=banana ;; esac
+    p=$(acct smb_password); [ -n "$p" ] || p=linux
+}
 case $1 in
 restart)
     pidof ksmbd.mountd >/dev/null || exit 0
@@ -29,6 +35,20 @@ up)
         echo "share: RetroAchievements' login is still in retroarch.cfg (the card couldn't take accounts.conf): file sharing stays off" >&2
         "$0" down
         exit 1
+    fi
+    login=$(sed -n 's/^ *share_login *= *//p' /data/banana/settings.conf 2>/dev/null | tail -n 1)
+    # No SMB server on this handheld (the Miyoo Mini Flip: its stock kernel has no ksmbd, and no ksmbd-tools): the share
+    # is SFTP alone, with the same name and password; a guest login has nothing then (SFTP wants a password). It used
+    # to run on to ksmbd.adduser, "not found", at every connect with sharing on (2026-12-18)
+    if ! command -v ksmbd.mountd >/dev/null; then
+        if [ "$login" = guest ]; then
+            echo "share: no SMB server on this handheld, and SFTP needs a name and a password: file sharing stays off" >&2
+            /usr/libexec/banana/ssh sftp-off
+            exit 1
+        fi
+        creds
+        printf '%s\n%s\n' "$u" "$p" | /usr/libexec/banana/ssh sftp-on || exit 1
+        exit 0
     fi
     modprobe ksmbd 2>/dev/null || exit 1
     pidof ksmbd.mountd >/dev/null && exit 0
@@ -74,14 +94,11 @@ CONF
     if grep -q ' /run/sd2 ' /proc/mounts; then
         sed -n '/^\[banana\]/,$p' $CONF | sed 's/^\[banana\]/[sd2]/; s|^\tcomment = .*|\tcomment = The second SD card|; s|^\tpath = /data|\tpath = /run/sd2|' >> $CONF
     fi
-    login=$(sed -n 's/^ *share_login *= *//p' /data/banana/settings.conf 2>/dev/null | tail -n 1)
     (umask 077; : > $DB)
     if [ "$login" = guest ]; then
         sed -i 's/MAPGUEST/bad user/; s/GUESTOK/yes/; /VALIDUSERS/d' $CONF
     else
-        # (a name the settings screen didn't write, with a space or a colon: the default instead)
-        u=$(acct smb_user); case $u in ''|*[!A-Za-z0-9._-]*) u=banana ;; esac
-        p=$(acct smb_password); [ -n "$p" ] || p=linux
+        creds
         sed -i "s/MAPGUEST/never/; s/GUESTOK/no/; s/VALIDUSERS/valid users = $u/" $CONF
         ksmbd.adduser -P $DB -C $CONF -a -p "$p" "$u" >/dev/null || exit 1
     fi

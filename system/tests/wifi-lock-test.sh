@@ -163,5 +163,43 @@ sh "$WIFI" down 2>/dev/null
 alive=$(pidof wpa_supplicant || true)
 [ -z "$alive" ] && ok "final wifi down cleaned up" || bad "final wifi down left: $alive"
 
+echo "wifi-lock 6. wifi test without curl (the Miyoo Mini Flip's stock tools): busybox wget's answer counts"
+# (its wget has no TLS: the site's redirect to https, "not an http or ftp url", is an answer; "bad address" is not.
+# Before, with no curl, the internet always read as fail)
+reset_state
+make_stubs 0
+printf '#!/bin/sh\ncase "$*" in *status*) printf "wpa_state=COMPLETED\\nip_address=10.0.0.2\\n" ;; esac\nexit 0\n' > "$S/wpa_cli"
+printf '#!/bin/sh\necho "Connecting to bananaos-cfw.dev (93.188.2.53:80)" >&2\necho "wget: not an http or ftp url: https://bananaos-cfw.dev/" >&2\nexit 1\n' > "$S/wget"
+chmod +x "$S/wpa_cli" "$S/wget"
+: > /run/banana/wpa.pid; : > /run/banana/time-synced
+out=$(WIFI_CURL=no-curl-here sh "$WIFI" test 2>&1)
+echo "$out" | grep -qx 'link ok 10.0.0.2' && ok "link ok with the address" || bad "link: $out"
+echo "$out" | grep -qx 'internet ok' && ok "internet ok from wget's redirect to https" || bad "internet with wget's redirect: $out"
+printf '#!/bin/sh\necho "wget: bad address '"'"'bananaos-cfw.dev'"'"'" >&2\nexit 1\n' > "$S/wget"
+out=$(WIFI_CURL=no-curl-here sh "$WIFI" test 2>&1)
+echo "$out" | grep -qx 'internet fail' && ok "internet fail when wget finds no address" || bad "internet with no address: $out"
+rm -f "$S/wget" /run/banana/wpa.pid /run/banana/time-synced
+
+echo "wifi-lock 7. the Miyoo Mini Flip's chip powered by axp_test: wifion when up finds no wlan0, wifioff on down"
+# (unpowered, it never showed on USB on Banana's own boot and no networks were found, 2026-12-24)
+reset_state
+make_stubs 0
+rmdir /sys/class/net/wlan0 2>/dev/null || true
+printf '#!/bin/sh
+echo "$1" >> "%s/power"
+[ "$1" = wifion ] && mkdir -p /sys/class/net/wlan0
+exit 0
+' "$W" > "$S/axp_test"
+chmod +x "$S/axp_test"
+: > "$W/power"
+WIFI_POWER="$S/axp_test" sh "$WIFI" up 2>/dev/null && ok "up with the chip powered on" || bad "up failed with the chip powered"
+[ "$(cat "$W/power")" = wifion ] && ok "wifion asked for once" || bad "power calls after up: $(cat "$W/power")"
+[ -s /run/banana/wpa.pid ] && ok "wpa_supplicant started on the powered chip" || bad "no wpa.pid after a powered up"
+WIFI_POWER="$S/axp_test" sh "$WIFI" up 2>/dev/null
+[ "$(wc -l < "$W/power")" = 1 ] && ok "no wifion when wlan0 is already there" || bad "power calls after a second up: $(cat "$W/power")"
+WIFI_POWER="$S/axp_test" sh "$WIFI" down 2>/dev/null
+[ "$(tail -1 "$W/power")" = wifioff ] && ok "wifioff on down" || bad "power calls after down: $(cat "$W/power")"
+rm -f "$S/axp_test"
+
 echo "wifi-lock test: $pass passed, $fail failed"
 [ "$fail" = 0 ]

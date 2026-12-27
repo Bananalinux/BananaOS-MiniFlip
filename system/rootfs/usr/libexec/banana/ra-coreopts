@@ -8,16 +8,19 @@
 # "<file> <key> <value>"). A game's own (X on it: banana/ra-per-game-colour.conf, ra-per-game-gb_palette.conf,
 # "<system>/<ROM file name> = <value>") comes first. Set back to the emulator's own, the line is taken out again, unless it was changed in
 # RetroArch's menu since. A core with no such option (or not one of these) is left alone.
+#   BANANA_ROOT=<dir> ra-coreopts ...   the data partition somewhere else than /data (the tests' cards, the Flip's
+#                                       test bench)
+DATA=${BANANA_ROOT:-/data}
 SYS=$1
 c=${2##*/}; c=${c%_libretro.so}
 [ -n "$SYS" ] && [ -n "$c" ] || exit 0
 setting() {
-    v=$(sed -n "/^ *$1 *= */{s///;h};\${x;p}" /data/banana/settings.conf 2>/dev/null)
+    v=$(sed -n "/^ *$1 *= */{s///;h};\${x;p}" "$DATA/banana/settings.conf" 2>/dev/null)
     [ -n "$v" ] || v=$(sed -n "/^ *$1 *= */{s///;h};\${x;p}" /etc/banana/settings.conf 2>/dev/null)
     printf '%s' "$v"
 }
-R=/data/retroarch
-M=/data/banana/.ra-coreopts
+R=$DATA/retroarch
+M=$DATA/banana/.ra-coreopts
 GLOBAL=$R/retroarch-core-options.cfg
 changed=0
 # opt <folder> <key> <value or empty>
@@ -55,8 +58,8 @@ COL=0; PAL=0
 case $SYS in gba|gbc) COL=1 ;; gb) PAL=1 ;; esac
 # the game's own, else the system's
 pg() {
-    [ -n "$ROM" ] && [ -f /data/banana/ra-per-game-$1.conf ] || return 0
-    awk -v k="$SYS/${ROM##*/} = " 'substr($0, 1, length(k)) == k { v = substr($0, length(k) + 1) } END { printf "%s", v }' /data/banana/ra-per-game-$1.conf
+    [ -n "$ROM" ] && [ -f "$DATA/banana/ra-per-game-$1.conf" ] || return 0
+    awk -v k="$SYS/${ROM##*/} = " 'substr($0, 1, length(k)) == k { v = substr($0, length(k) + 1) } END { printf "%s", v }' "$DATA/banana/ra-per-game-$1.conf"
 }
 ROM=$3
 col=$(pg colour); [ -n "$col" ] || col=$(setting "ra_colour.$SYS")
