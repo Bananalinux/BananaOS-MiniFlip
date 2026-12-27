@@ -1,0 +1,5 @@
+#!/bin/sh
+# banana-perf on the Miyoo Mini Flip: nothing to set. The menu calls it as on the RG DS ("ui" as it opens and after a
+# game, a game's profile before one), but here ondemand runs the menu and the games alike (flip-init) and flipd caps it
+# while asleep. Without it the menu's log had "banana-perf: not found" at every start and every game (2026-12-18).
+exit 0

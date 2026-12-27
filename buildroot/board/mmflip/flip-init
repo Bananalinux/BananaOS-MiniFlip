@@ -1,0 +1,82 @@
+#!/bin/sh
+# The Miyoo Mini Flip's start, in the root runtime.sh made: what rcS and inittab's respawn line are on the RG DS. The
+# stock firmware has already mounted the card and started the screen, the sound's amplifier and the AXP. Then:
+# flipd (the power button, the lid, sleep, the backlight), Wi-Fi and SSH in the background, and the menu, started again
+# when it ends. A menu that keeps failing at once isn't started again and again: after five quick ends in a row the
+# start stops there with SSH and Wi-Fi up, for a look from a computer (the reason in banana/logs/banana-ui.log).
+mkdir -p /run/banana /data/banana/logs
+mark() { read -r up rest < /proc/uptime; printf '%-28s %6.2f s\n' "$1" "$up" >> /run/banana/boot-times; }
+mark "flip-init"
+echo mmflip > /run/banana/board
+# the clock as the RTC has it (the stock firmware doesn't set it)
+hwclock -s 2>/dev/null
+# the CPU: ondemand at the lowest clock it allows; banana-ui raises it for a press (ClockBoost), BananaFront runs its own
+# floor governor in a game
+CF=/sys/devices/system/cpu/cpu0/cpufreq
+echo ondemand > $CF/scaling_governor 2>/dev/null
+cat $CF/cpuinfo_min_freq > $CF/scaling_min_freq 2>/dev/null
+cat $CF/cpuinfo_max_freq > $CF/scaling_max_freq 2>/dev/null
+
+# (the battery: the stock kernel has no driver for the AXP223, flipd writes its level and the charger in
+# power_supply's layout here, for banana-ui)
+export BANANA_POWER_SUPPLY=/run/banana/power_supply
+# (BananaFront's level files, which Settings' Brightness and Volume write and flipd reads: its folder made here, as a
+# card that never ran a game hasn't got it and the levels went nowhere, 2026-12-18)
+export BANANAFRONT_DATA=/data/bananafront
+mkdir -p "$BANANAFRONT_DATA"
+# (the games: the card's Roms, as every Miyoo card has them (Roms/GBA). The card is mounted with iocharset=utf8,
+# which makes FAT's names case-sensitive: the menu's /data/roms/gba wasn't there, and it showed no games, 2026-12-21.
+# Its folder made on a card that has none, so there's a place to put them)
+export BANANA_ROMS=/data/Roms
+mkdir -p "$BANANA_ROMS/GBA"
+# flipd started again if it ends (a crash, or the buttons' device lost): without it there is no sleep, no power button
+# and no battery-empty shutdown. Not once it is powering off (2026-12-27)
+(
+    while :; do
+        flipd 2>> /data/banana/logs/flipd.log
+        r=$?
+        grep -q '^powering-off' /run/banana/flipd-state 2>/dev/null && break
+        echo "flip-init: flipd ended ($r): started again" >> /data/banana/logs/boot.txt
+        sleep 1
+    done
+) &
+mark "flipd started"
+(
+    # Wi-Fi: the driver from the card (the stock firmware has none of its own for this chip), then the network when
+    # there is one to join and Settings didn't switch it off. The chip itself is powered by the wifi script's up (the
+    # stock axp_test wifion), so it stays off, and on no battery, while Wi-Fi isn't used
+    # (its words and what came of it logged: the first Banana-only card had no Wi-Fi and an empty network.log, the
+    # insmod's error thrown away, 2026-12-24)
+    echo "network: $(date '+%F %T')"
+    grep -q '^8188fu ' /proc/modules || insmod /.banana/lib/modules/8188fu.ko >&2 || echo "network: insmod failed: $?"
+    echo "network: driver $(grep -c '^8188fu ' /proc/modules), interfaces: $(ls /sys/class/net | tr '\n' ' ')"
+    for d in /sys/bus/usb/devices/*; do [ -f "$d/idVendor" ] && echo "network: usb $(cat "$d/idVendor"):$(cat "$d/idProduct") $(cat "$d/product" 2>/dev/null)"; done
+    if [ -f /data/banana/wifi.conf ] && ! grep -q '^ *wifi *= *off' /data/banana/settings.conf 2>/dev/null; then
+        /usr/libexec/banana/wifi up &
+    fi
+    grep -q '^ *ssh *= *on' /data/banana/settings.conf 2>/dev/null && /usr/libexec/banana/ssh up
+    mark "network started"
+) >> /data/banana/logs/network.log 2>&1 &
+
+quick=0
+while :; do
+    t0=$(cut -d. -f1 /proc/uptime)
+    /usr/bin/banana-ui-session
+    s=$?
+    t=$(( $(cut -d. -f1 /proc/uptime) - t0 ))
+    # (flipd powering the handheld off: nothing more to start. It ends the menu itself, for its shutdown animation: a menu
+    # started again here showed the boot animation on the way off. Its state is in flipd-state, 2026-12-23. Held here,
+    # not ended: the stock /customer/main runs runtime.sh again when it returns, which started a second flipd (the
+    # backlight back on) and a menu while poweroff ran, 2026-12-27)
+    if grep -q '^powering-off' /run/banana/flipd-state 2>/dev/null; then
+        while :; do sleep 3600; done
+    fi
+    if [ "$t" -lt 10 ]; then quick=$((quick + 1)); else quick=0; fi
+    echo "flip-init: the menu ended ($s) after $t s" >> /data/banana/logs/boot.txt
+    if [ "$quick" -ge 5 ]; then
+        echo "flip-init: the menu ended at once five times: not started again (SSH and Wi-Fi stay up)" >> /data/banana/logs/boot.txt
+        # (the stock firmware would run runtime.sh again, and with it the menu: held here instead)
+        while :; do sleep 3600; done
+    fi
+    sleep 1
+done

@@ -1,0 +1,15 @@
+#!/bin/sh
+# flock on the Miyoo Mini Flip: the stock firmware's BusyBox (1.20) has no -o, which the ssh and share scripts use
+# (flock -o <file> <command>: the lock held for as long as the command runs, but not passed to what it starts, a
+# server that would keep it for good). Done here as util-linux does it: the lock taken on a descriptor this shell keeps
+# while the command runs as its child, without the descriptor. Anything else goes to BusyBox's own. (runtime.sh puts
+# this one over the stock /usr/bin/flock in the RAM root.)
+BB=${BANANA_BUSYBOX:-/bin/busybox}	# (the tests' stand-in)
+if [ "$1" = -o ] && [ $# -ge 3 ]; then
+    f=$2; shift 2
+    exec 8> "$f" || exit 1
+    "$BB" flock 8 || exit 1
+    "$@" 8>&-
+    exit $?
+fi
+exec "$BB" flock "$@"

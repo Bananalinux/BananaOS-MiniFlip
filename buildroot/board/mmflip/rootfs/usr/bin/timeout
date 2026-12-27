@@ -1,0 +1,15 @@
+#!/bin/sh
+# timeout on the Miyoo Mini Flip: Banana's scripts write the newer busybox's "timeout [-s SIG] SECS PROG ARGS" (wifi's
+# "timeout 12 ntpd", bluetooth's); the stock busybox (1.20) takes "timeout [-t SECS] [-s SIG] PROG ARGS" and read the
+# seconds as the program to run ("can't execute '12'"): the clock never set after Settings' network test, 2026-12-18.
+# The newer form turned into the old one; the old one (-t) and anything else passed on as it is.
+BB=${BANANA_BUSYBOX:-/bin/busybox}	# (the tests' stand-in)
+sig=
+if [ "$1" = -s ] && [ $# -ge 2 ]; then sig=$2; shift 2; fi
+case $1 in
+    ''|*[!0-9.]*) [ -n "$sig" ] && set -- -s "$sig" "$@"; exec "$BB" timeout "$@" ;;
+esac
+t=${1%.*}; shift
+[ "${t:-0}" -ge 1 ] 2>/dev/null || t=1
+if [ -n "$sig" ]; then exec "$BB" timeout -t "$t" -s "$sig" "$@"; fi
+exec "$BB" timeout -t "$t" "$@"

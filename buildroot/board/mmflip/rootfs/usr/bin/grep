@@ -1,0 +1,35 @@
+#!/bin/sh
+# grep on the Miyoo Mini Flip: the stock firmware's BusyBox (1.20) matches -x (whole lines) only with -F. With a
+# pattern, plain or -E, nothing ever matched ("echo abc | grep -x abc" fails): wifi test read a joined network as
+# "link fail" (2026-12-18), and saves-flat, run-retroarch and the others with grep -qx went wrong the same way. Here -x
+# with a pattern becomes the pattern anchored, ^\(...\)$ (or ^(...)$ with -E); -x with -F, patterns given with -e or
+# -f, and options that take a value go to BusyBox's own as they are. (BANANA_BUSYBOX: the tests' stand-in.)
+BB=${BANANA_BUSYBOX:-/bin/busybox}
+x=0; fixed=0; ext=0
+for a in "$@"; do
+    case $a in
+        --) break ;;
+        --*) ;;
+        -*[efmABC]*) exec "$BB" grep "$@" ;;
+        -*) case $a in *x*) x=1 ;; esac
+            case $a in *F*) fixed=1 ;; esac
+            case $a in *E*) ext=1 ;; esac ;;
+        *) break ;;
+    esac
+done
+[ $x = 1 ] && [ $fixed = 0 ] || exec "$BB" grep "$@"
+# the options without x, the pattern (the first word that isn't an option) anchored, the rest as they are
+n=$#; i=0; pat=0
+while [ $i -lt $n ]; do
+    a=$1; shift; i=$((i + 1))
+    if [ $pat = 0 ]; then
+        case $a in
+            -x) continue ;;
+            --*) ;;
+            -*) a=$(printf '%s' "$a" | tr -d x) ;;
+            *) if [ $ext = 1 ]; then a="^($a)\$"; else a="^\\($a\\)\$"; fi; pat=1 ;;
+        esac
+    fi
+    set -- "$@" "$a"
+done
+exec "$BB" grep "$@"

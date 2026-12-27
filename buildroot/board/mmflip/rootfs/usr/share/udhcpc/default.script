@@ -1,0 +1,23 @@
+#!/bin/sh
+# udhcpc's script on the Miyoo Mini Flip (the wifi script passes it): the address, the route and the name servers it
+# was given, the name servers in /etc/resolv.conf (the RAM root's, runtime.sh). On the RG DS Buildroot's BusyBox
+# installs one of its own here.
+# shellcheck disable=SC2154 # (interface, ip, mask, broadcast, router, domain, dns: udhcpc's, in the environment)
+case $1 in
+deconfig)
+    ip -4 addr flush dev "$interface" 2>/dev/null
+    ip link set "$interface" up
+    ;;
+bound|renew)
+    ip -4 addr flush dev "$interface" 2>/dev/null
+    ip addr add "$ip/${mask:-24}" ${broadcast:+broadcast "$broadcast"} dev "$interface"
+    if [ -n "$router" ]; then
+        while ip route del default dev "$interface" 2>/dev/null; do :; done
+        for r in $router; do ip route add default via "$r" dev "$interface" && break; done
+    fi
+    : > /etc/resolv.conf
+    [ -n "$domain" ] && echo "search $domain" >> /etc/resolv.conf
+    for d in $dns; do echo "nameserver $d" >> /etc/resolv.conf; done
+    ;;
+esac
+exit 0
