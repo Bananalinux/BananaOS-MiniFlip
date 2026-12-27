@@ -36,7 +36,7 @@ namespace banana
 		bool isOpen() const { return fd >= 0; }
 		int width() const { return W; }
 		int height() const { return H; }
-		int pollFd() const { return fd; }
+		int pollFd() const { return pollable ? fd : -1; }	// (-1: nothing to wait for, poll() skips it: fbdev.cpp)
 		bool flipPending() const { return pending > 0; }
 		bool masterAtOpen = false;	// the master was had at open() (else another program still held it after the wait)
 		int failedFlips = 0, failedSets = 0;	// page flips refused, and of those not put up by a modeset either (no master)
@@ -69,6 +69,8 @@ namespace banana
 		struct Buf { uint32_t handle = 0, fb = 0, pitch = 0; uint64_t size = 0; uint8_t* map = nullptr; };
 		struct Panel { uint32_t conn = 0, crtc = 0; std::string connName; uint8_t mode[68]; Buf buf[2]; int front = 0; Damage missed[2]; int setFails = 0; };
 		int fd = -1, W = 0, H = 0, pending = 0, leased = -1;
+		// the device gives flip events to wait for (KMS); a framebuffer has none and poll() would call it always ready
+		bool pollable = true;
 		// the screen colours asked for, and the screen whose frames present() corrects (the second one corrected: #74)
 		ScreenColors colors;
 		int softScreen = -1;

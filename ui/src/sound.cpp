@@ -8,6 +8,12 @@
 #include <alsa/asoundlib.h>
 #include <sys/stat.h>
 #endif
+#ifdef BANANA_MIAO
+#include <cstddef>
+#include <cstdlib>
+#include <dlfcn.h>
+#include <sys/stat.h>
+#endif
 
 namespace banana
 {
@@ -75,6 +81,75 @@ namespace banana
 	}
 #endif
 
+#ifdef BANANA_MIAO
+	// The Miyoo Mini Flip: SigmaStar's MI AO (its ALSA plays at about 2/3 speed), through the device's stock libraries in
+	// /config/lib, opened at run time as BananaFront's audio_miao.c does (nothing of SigmaStar's linked or shipped; the
+	// declarations from the MI AO API reference, the frame as the device's libmi_ao.so reads it: u32Len at offset 84).
+	// 32 kHz stereo (u32ChnCnt 2: with 1, stereo plays at half speed), so each clip is converted once, here.
+	static const int MIAO_RATE = 32000;
+	static void to32kStereo(std::vector<int16_t>& pcm, int& rate, int& channels)
+	{
+		if (channels < 1 || pcm.size() / channels < 2) return;
+		size_t frames = pcm.size() / channels, n = (size_t)((double)frames * MIAO_RATE / rate);
+		std::vector<int16_t> out(n * 2);
+		for (size_t i = 0; i < n; i++)
+		{
+			double x = (double)i * rate / MIAO_RATE;
+			size_t j = (size_t)x;
+			double f = x - j;
+			if (j + 1 >= frames) { j = frames - 2; f = 1; }
+			for (int c = 0; c < 2; c++)
+			{
+				int k = c < channels ? c : 0;	// (mono: the one channel on both sides)
+				out[i * 2 + c] = (int16_t)(pcm[j * channels + k] + (pcm[(j + 1) * channels + k] - pcm[j * channels + k]) * f);
+			}
+		}
+		pcm.swap(out);
+		rate = MIAO_RATE;
+		channels = 2;
+	}
+
+	namespace
+	{
+		struct MiAttr { int eSamplerate, eBitwidth, eWorkmode, eSoundmode; unsigned u32FrmNum, u32PtNumPerFrm, u32CodecChnCnt, u32ChnCnt; struct { int eFmt, eMclk, bSyncClock; } i2s; };
+		struct MiChnState { unsigned total, free_, busy; };	// bytes
+		struct MiFrame { int eBitwidth, eSoundmode; void* apVirAddr[16]; unsigned long long u64TimeStamp; unsigned u32Seq, u32Len, au32PoolId[2]; };
+		// (on the device, 32-bit; the PC's tests, 64-bit, have their stand-in read the same struct)
+		static_assert(sizeof(void*) != 4 || offsetof(MiFrame, u32Len) == 84, "the device's libmi_ao.so reads u32Len at 84");
+		struct MiAo
+		{
+			int (*SYS_Init)(void) = nullptr;
+			int (*SetPubAttr)(int, void*) = nullptr;
+			int (*Enable)(int) = nullptr;
+			int (*Disable)(int) = nullptr;
+			int (*EnableChn)(int, int) = nullptr;
+			int (*DisableChn)(int, int) = nullptr;
+			int (*SendFrame)(int, int, void*, int) = nullptr;
+			int (*QueryChnStat)(int, int, void*) = nullptr;
+			int (*SetVolume)(int, int) = nullptr;
+			bool loaded = false, tried = false;
+			// (BANANA_MIAO_LIBS: another folder for the libraries, the tests' stand-ins)
+			bool load()
+			{
+				if (tried) return loaded;
+				tried = true;
+				const char* e = getenv("BANANA_MIAO_LIBS");
+				std::string dir = e && *e ? e : "/config/lib";
+				dlopen((dir + "/libcam_os_wrapper.so").c_str(), RTLD_NOW | RTLD_GLOBAL);	// (libmi_ao uses it unnamed)
+				void* sys = dlopen((dir + "/libmi_sys.so").c_str(), RTLD_NOW | RTLD_GLOBAL);
+				void* ao = sys ? dlopen((dir + "/libmi_ao.so").c_str(), RTLD_NOW) : nullptr;
+				if (!ao) { fprintf(stderr, "banana-ui: sound: MI AO: %s\n", dlerror()); return false; }
+				auto sym = [](void* h, auto& f, const char* n) { *(void**)&f = dlsym(h, n); return f != nullptr; };
+				loaded = sym(sys, SYS_Init, "MI_SYS_Init") && sym(ao, SetPubAttr, "MI_AO_SetPubAttr") && sym(ao, Enable, "MI_AO_Enable") &&
+					sym(ao, Disable, "MI_AO_Disable") && sym(ao, EnableChn, "MI_AO_EnableChn") && sym(ao, DisableChn, "MI_AO_DisableChn") &&
+					sym(ao, SendFrame, "MI_AO_SendFrame") && sym(ao, QueryChnStat, "MI_AO_QueryChnStat") && sym(ao, SetVolume, "MI_AO_SetVolume");
+				if (!loaded) fprintf(stderr, "banana-ui: sound: MI AO: a function missing from the libraries\n");
+				return loaded;
+			}
+		};
+	}
+#endif
+
 	Sound::Sound(const std::string& dir)
 	{
 		reload(dir);
@@ -90,6 +165,9 @@ namespace banana
 			if (!loadWav(path, c->pcm, c->rate, c->channels)) return false;
 #ifdef BANANA_ALSA
 			to48k(c->pcm, c->rate, c->channels);
+#endif
+#ifdef BANANA_MIAO
+			to32kStereo(c->pcm, c->rate, c->channels);
 #endif
 			got[key] = c;
 			return true;
@@ -286,6 +364,138 @@ namespace banana
 				if (w < 0) { if (snd_pcm_recover(pcm, (int)w, 1) < 0) { closeDev(); cur = under = nullptr; break; } continue; }
 				frames -= w; p += w * openCh;
 			}
+		}
+		closeDev();
+#elif defined(BANANA_MIAO)
+		// MI AO opened on the first sound and closed 5 s after the last (no amplifier here that needs a running stream,
+		// and the battery's), at once when a game starts (release: BananaFront opens it then), or when a launch's cue has
+		// played out. Its channel's queue (64 KB, 512 ms) is kept at 30 ms at most, filled 10 ms at a time, so a new sound
+		// cuts in on the one playing as soon as it's asked (a held direction scrolls fast).
+		// The level is BananaFront's (<BANANAFRONT_DATA>/volume, 0-100, Settings > Volume's), in its dB: 100 is -8 dB, each
+		// step 0.32 dB down to -40 at 1, 0 is -60 (the Flip's speaker distorts at 0 dB, heard on the device)
+		const auto QUIET = std::chrono::seconds(5);
+		const size_t BLOCK = MIAO_RATE / 100, MOST = 3 * BLOCK;
+		MiAo mi;
+		bool on = false;
+		const char* bfd = getenv("BANANAFRONT_DATA");
+		const std::string volFile = std::string(bfd && *bfd ? bfd : "/data/bananafront") + "/volume";
+		long long volSeen = -1;
+		auto volume = [&](bool force)
+		{
+			struct stat st;
+			long long id = stat(volFile.c_str(), &st) ? 0 : (long long)st.st_mtim.tv_sec * 1000000000LL + st.st_mtim.tv_nsec + st.st_size;
+			if (!force && id == volSeen) return;
+			volSeen = id;
+			int level = 75;
+			if (FILE* f = fopen(volFile.c_str(), "r")) { if (fscanf(f, "%d", &level) != 1) level = 75; fclose(f); }
+			level = std::max(0, std::min(100, level));
+			mi.SetVolume(0, level == 0 ? -60 : -40 + level * 32 / 100);
+		};
+		auto openDev = [&]
+		{
+			if (on) return true;
+			if (!mi.load()) return false;
+			mi.SYS_Init();
+			union { MiAttr a; unsigned char pad[256]; } u;	// (padded: a newer SDK may have added fields)
+			memset(&u, 0, sizeof u);
+			u.a.eSamplerate = MIAO_RATE; u.a.eBitwidth = 0; u.a.eWorkmode = 0; u.a.eSoundmode = 1;
+			u.a.u32PtNumPerFrm = 256; u.a.u32ChnCnt = 2;
+			int e;
+			if ((e = mi.SetPubAttr(0, &u.a)) != 0 || (e = mi.Enable(0)) != 0 || (e = mi.EnableChn(0, 0)) != 0)
+			{
+				fprintf(stderr, "banana-ui: sound: MI AO setup failed (0x%x): another program holding it?\n", (unsigned)e);
+				mi.Disable(0);
+				return false;
+			}
+			on = true;
+			volume(true);
+			return true;
+		};
+		auto closeDev = [&] { if (on) { mi.DisableChn(0, 0); mi.Disable(0); on = false; } };
+		auto inQueue = [&]() -> size_t
+		{
+			union { MiChnState s; unsigned char pad[64]; } u;
+			memset(&u, 0, sizeof u);
+			return mi.QueryChnStat(0, 0, &u) == 0 ? u.s.busy / 4 : 0;
+		};
+		auto send = [&](const int16_t* d, size_t frames)
+		{
+			union { MiFrame f; unsigned char pad[256]; } u;
+			memset(&u, 0, sizeof u);
+			u.f.eBitwidth = 0; u.f.eSoundmode = 1;
+			u.f.apVirAddr[0] = (void*)d;
+			u.f.u32Len = (unsigned)(frames * 4);
+			mi.SendFrame(0, 0, &u.f, -1);
+		};
+		std::shared_ptr<const Clip> cur, under;	// (under: the sound a launch's cue plays over, as ALSA's)
+		size_t at = 0, underAt = 0;
+		bool closeAfter = false, closing = false;
+		std::vector<int16_t> block;
+		auto lastSound = std::chrono::steady_clock::now();
+		for (;;)
+		{
+			std::shared_ptr<const Clip> next;
+			{
+				std::unique_lock<std::mutex> l(m);
+				if (!on) cv.wait(l, [this] { return stop || closeNow || queued; });
+				else if (!stop && !closeNow && !queued)
+				{
+					// playing (or playing out): every 5 ms; else asleep until the quiet time is up or a sound comes
+					auto until = cur || under || closeAfter || closing ? std::chrono::steady_clock::now() + std::chrono::milliseconds(5) : lastSound + QUIET;
+					cv.wait_until(l, until);
+				}
+				if (stop) break;
+				if (closeNow)
+				{
+					if (on && (cur || under)) closing = true;
+					else { closeDev(); cur = under = nullptr; closeAfter = closing = false; closeNow = false; continue; }
+				}
+				next = std::move(queued);
+				if (next) closeAfter = closeAfterQueued;
+			}
+			auto now = std::chrono::steady_clock::now();
+			if (next)
+			{
+				if (!openDev()) continue;
+				volume(false);	// (Settings > Volume changed since: the file's new level)
+				if (closeAfter && cur) { under = cur; underAt = at; }
+				else under = nullptr;
+				cur = std::move(next);
+				at = 0;
+				lastSound = now;
+			}
+			if (!on) continue;
+			if (!cur && !under)
+			{
+				// played out: closed once the queue has (a launch's cue, a game starting), or after the quiet seconds
+				if ((closeAfter || closing) ? inQueue() == 0 : now - lastSound >= QUIET)
+				{
+					closeDev();
+					closeAfter = closing = false;
+					std::lock_guard<std::mutex> l(m);
+					closeNow = false;
+				}
+				continue;
+			}
+			if (inQueue() >= MOST) continue;
+			// the next 10 ms: the sound's, summed with the one under it, scaled for Quiet
+			block.assign(BLOCK * 2, 0);
+			size_t n = 0;
+			const float g = gain;
+			auto add = [&](std::shared_ptr<const Clip>& c, size_t& a)
+			{
+				if (!c) return;
+				size_t total = c->pcm.size() / 2, k = std::min(BLOCK, total - a);
+				for (size_t i = 0; i < k * 2; i++)
+					block[i] = (int16_t)std::min(32767, std::max(-32768, (int)(block[i] + c->pcm[a * 2 + i] * g)));
+				a += k;
+				n = std::max(n, k);
+				if (a >= total) c = nullptr;
+			};
+			add(cur, at);
+			add(under, underAt);
+			if (n) send(block.data(), n);
+			if (!cur && !under) lastSound = now;
 		}
 		closeDev();
 #else

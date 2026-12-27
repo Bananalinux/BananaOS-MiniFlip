@@ -1,4 +1,5 @@
 #include "input.h"
+#include "board.h"
 #include <algorithm>
 #include <cstdlib>
 #include <climits>
@@ -7,6 +8,12 @@
 #include <dirent.h>
 #include <fcntl.h>
 #include <linux/input.h>
+// (headers before Linux 4.16, the Miyoo Mini Flip's 4.9 among them, name the time only as time: what the newer ones
+// define these as on a 32-bit time)
+#ifndef input_event_sec
+#define input_event_sec time.tv_sec
+#define input_event_usec time.tv_usec
+#endif
 #include <sys/inotify.h>
 #include <sys/ioctl.h>
 #include <unistd.h>
@@ -25,7 +32,32 @@ namespace banana
 		return (bits[n / (8 * sizeof(long))] >> (n % (8 * sizeof(long)))) & 1;
 	}
 
-	static Key mapKey(int code)
+	// the Miyoo Mini Flip's buttons (research/miyoo-mini-flip/BUTTONS.md): a keyboard's codes, some of them the RG DS map's
+	// for other buttons (START is ENTER, A there; MENU is ESC and R2 BACKSPACE, both B there; L2 is TAB, SELECT there),
+	// so the board picks this map instead of adding to that one. Volume and POWER: not the menu's (NONE)
+	static Key mapKeyFlip(int code)
+	{
+		switch (code)
+		{
+		case KEY_LEFT: return Key::LEFT;
+		case KEY_RIGHT: return Key::RIGHT;
+		case KEY_UP: return Key::UP;
+		case KEY_DOWN: return Key::DOWN;
+		case KEY_SPACE: return Key::A;
+		case KEY_LEFTCTRL: return Key::B;
+		case KEY_LEFTSHIFT: return Key::X;
+		case KEY_LEFTALT: return Key::Y;
+		case KEY_E: case KEY_TAB: return Key::L;		// L1, L2
+		case KEY_T: case KEY_BACKSPACE: return Key::R;	// R1, R2
+		case KEY_ENTER: return Key::START;
+		case KEY_RIGHTCTRL: return Key::SELECT;
+		case KEY_ESC: return Key::MENU;
+		default: return Key::NONE;
+		}
+	}
+	static bool flipKeys = false;	// (Input::open: the board is mmflip)
+
+	static Key mapKeyRgds(int code)
 	{
 		switch (code)
 		{
@@ -47,6 +79,9 @@ namespace banana
 		}
 	}
 
+	Key mapKeyFor(int code, bool flip) { return flip ? mapKeyFlip(code) : mapKeyRgds(code); }
+	static Key mapKey(int code) { return mapKeyFor(code, flipKeys); }
+
 	// the device's path in sysfs (to tell the bottom panel's touchscreen from the top one)
 	static std::string sysPath(const char* node)
 	{
@@ -60,6 +95,7 @@ namespace banana
 	{
 		close();
 		pw = panelW; ph = panelH;
+		flipKeys = detectBoard() == "mmflip";
 		watch = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
 		if (watch >= 0) inotify_add_watch(watch, "/dev/input", IN_CREATE | IN_DELETE | IN_ATTRIB);
 		DIR* d = opendir("/dev/input");

@@ -24,6 +24,12 @@ namespace banana
 		bool load(const std::string& dir, int w, int h);
 		// where the camera starts: the boot animation's last frame on both panels
 		void setStart(const uint32_t* top, const uint32_t* bot);
+		// one screen (the Miyoo Mini Flip, 2026-12-23): the boot animation's last frame, the drawn console's screen
+		// centre (ax, ay) and where on it the bananas come out (oy), all in device px. The story is the two panels'
+		// with the screen as a window on them: on the bottom one for the zoom and the burst, rising with the lead
+		// banana to the top one, where it stays
+		void setStartOne(const uint32_t* screen, float ax, float ay, float oy);
+		void drawOne(uint32_t* d, double t);
 		// the line over the BANANAOS word ("Welcome to", in the menu's font and language): a top panel picture, text on
 		// black (the host draws it with the settings screen's text)
 		void setCaption(const uint32_t* top);
@@ -62,6 +68,11 @@ namespace banana
 		struct Star { float x, y; int layer; };
 		std::vector<Star> stars;
 
+		float ancX, ancY, cartTop;	// the zoom's anchor on the start picture and the bananas' way out (CSS px)
+		std::vector<uint32_t> vTop, vBot;	// one screen: the two panels drawn, the window cut from them
+		bool one = false;
+		std::vector<uint32_t> dimBot[3];	// one screen: the console's screen fading to the sky as the bananas burst
+		float leadY(double t) const;
 		int X(float v) const;
 		long key(double t) const;
 		void zoomed(uint32_t* d, const std::vector<uint32_t>& src, float ax, float ay, float cx, float cy, float z, int dy) const;

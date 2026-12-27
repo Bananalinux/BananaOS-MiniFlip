@@ -1,4 +1,5 @@
 #include "library.h"
+#include "board.h"
 #include "lang.h"
 #include "pinyin_initials.h"
 #include "playtime.h"
@@ -1410,12 +1411,13 @@ namespace banana
 		powerAt = now;
 		Power r;
 		bool charger = false;
-		DIR* d = opendir("/sys/class/power_supply");
+		const std::string dir = banana::powerSupplyDir();
+		DIR* d = opendir(dir.c_str());
 		if (!d) return powerSeen = r;
 		while (dirent* e = readdir(d))
 		{
 			if (e->d_name[0] == '.') continue;
-			std::string base = std::string("/sys/class/power_supply/") + e->d_name;
+			std::string base = dir + "/" + e->d_name;
 			if (readLine(base + "/type") != "Battery")
 			{
 				// a charger plugged in (USB, Mains): the rk817's gauge says "Discharging" while it charges, so its own

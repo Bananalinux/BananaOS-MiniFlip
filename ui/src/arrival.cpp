@@ -88,6 +88,7 @@ namespace banana
 	bool Arrival::load(const std::string& dir, int w, int h)
 	{
 		W = w; H = h; s = h / 480.0f;
+		ancX = ANCHOR_X; ancY = ANCHOR_Y; cartTop = CART_TOP;
 		u = std::max(1, (int)std::lround(2 * s));
 		rnds::Bitmap b = rnds::decodeFile(dir + "/word.png");
 		if (b.empty()) return false;
@@ -141,6 +142,55 @@ namespace banana
 			uint32_t k = 191 - 64 * i;
 			dim[i].resize(n);
 			for (size_t j = 0; j < n; j++) dim[i][j] = mul255(startTop[j], k) + mul255(SKY, 255 - k);
+		}
+	}
+
+	void Arrival::setStartOne(const uint32_t* screen, float ax, float ay, float oy)
+	{
+		std::vector<uint32_t> sky((size_t)W * H, SKY);
+		setStart(sky.data(), screen);
+		one = true;
+		for (int i = 0; i < 3; i++)
+		{
+			uint32_t k = 191 - 64 * i;
+			dimBot[i].resize(sky.size());
+			for (size_t j = 0; j < sky.size(); j++) dimBot[i][j] = mul255(startBot[j], k) + mul255(SKY, 255 - k);
+		}
+		ancX = ax / s; ancY = ay / s;
+		cartTop = 240 + (oy / s - ancY) * ZOOM;
+	}
+
+	// the lead banana's height (CSS px of the two panels) at t
+	float Arrival::leadY(double t) const
+	{
+		const Fruit& lead = fruit[0];
+		const float originY = BOT_Y + cartTop;
+		float p = clamp01((t - lead.launch) / (LOCK - lead.launch));
+		float e = 1 - (1 - p) * (1 - p) * (1 - p);
+		float ly = originY + (LOCK_Y - originY) * e;
+		if (t >= LOCK) ly = LOCK_Y + 2 * std::round(std::sin((t - LOCK) * 0.006));	// a bob, in whole look-pixels
+		return ly;
+	}
+
+	void Arrival::drawOne(uint32_t* d, double t)
+	{
+		const size_t n = (size_t)W * H;
+		vTop.resize(n); vBot.resize(n);
+		draw(vTop.data(), vBot.data(), t);
+		// the window: on the bottom panel until the lead is out, then rising with it, as fast as it eases out, to the top
+		// panel: the lead goes on the screen from where it came out to where it stays (LOCK_Y). The white, the black and
+		// the card are the top panel's. In whole look-pixels, as all else moves
+		const Fruit& lead = fruit[0];
+		float p = clamp01((t - lead.launch) / (LOCK - lead.launch)), e = 1 - (1 - p) * (1 - p) * (1 - p);
+		float view = t >= WHITE ? 0 : BOT_Y * (1 - e);
+		const int off = (int)std::lround(view * s) / u * u, botAt = X(BOT_Y);
+		for (int y = 0; y < H; y++)
+		{
+			const int vy = off + y;
+			uint32_t* row = d + (size_t)y * W;
+			if (vy < H) std::copy(vTop.data() + (size_t)vy * W, vTop.data() + (size_t)(vy + 1) * W, row);
+			else if (vy >= botAt && vy - botAt < H) std::copy(vBot.data() + (size_t)(vy - botAt) * W, vBot.data() + (size_t)(vy - botAt + 1) * W, row);
+			else std::fill(row, row + W, C(SKY));	// (the hinge's place between the panels: sky, there is no hinge)
 		}
 	}
 
@@ -348,7 +398,7 @@ namespace banana
 		// ---- the bottom panel: the zoom into the cartridge, its rumble, then the console left behind ----
 		const float zp = smooth(clamp01(t / ZOOM_END));
 		const float z = 1 + (ZOOM - 1) * zp;
-		float cx = X(ANCHOR_X + (320 - ANCHOR_X) * zp), cy = X(ANCHOR_Y + (240 - ANCHOR_Y) * zp);
+		float cx = X(ancX + (320 - ancX) * zp), cy = X(ancY + (240 - ancY) * zp);
 		if (t >= ZOOM_END && t < LAUNCH + 200)
 		{
 			// the rumble: whole look-pixels left and right, harder towards the burst
@@ -359,16 +409,19 @@ namespace banana
 		}
 		const float camDrop = (float)travel(t) * 0.85f;	// the console moves off as fast as the nearest stars
 		const int dy = X(camDrop);
-		if (dy < H) zoomed(bot, startBot, X(ANCHOR_X), X(ANCHOR_Y), cx, cy, z, dy);
+		// (one screen: the console's screen goes to the sky in four steps as the bananas burst, so the window rising from
+		// it to the top panel shows space all the way, not a seam between the screen and the sky)
+		int fade = one ? std::max(0, std::min(4, (int)std::floor((t - (LAUNCH - 240)) / 80) + 1)) : 0;
+		if (dy < H && fade < 4) zoomed(bot, fade ? dimBot[fade - 1] : startBot, X(ancX), X(ancY), cx, cy, z, dy);
 		else std::fill(bot, bot + n, C(SKY));
-		if (dy > 0) sky(bot, 1, t);	// (above the console as it goes)
+		if (dy > 0 || fade > 0) sky(bot, 1, t);	// (above the console as it goes)
 		// the light out of the cartridge's top as it rumbles, then the bananas
 		if (t >= ZOOM_END - 100 && t < LAUNCH + 400 && dy < H)
 		{
 			float p = clamp01((t - (ZOOM_END - 100)) / (LAUNCH - ZOOM_END + 100));
 			bool flick = ((int)(t / 50)) % 2 == 0;
 			int h = (int)std::round(p * 6 + (flick ? 1 : 0)) * u;
-			int yTop = X(CART_TOP) + dy;
+			int yTop = X(cartTop) + dy;
 			uint32_t c = mul255(rnds::tintAccent(0xfffff4aau), t < LAUNCH ? 140 + (flick ? 60 : 0) : 220);
 			rect(bot, X(320 - 180), yTop - h, X(360), h, c);
 			if (t >= LAUNCH) rect(bot, X(320 - 150), yTop - h - 3 * u, X(300), 3 * u, mul255(0xffffffffu, 200));
@@ -385,14 +438,8 @@ namespace banana
 
 		// ---- the bananas ----
 		const Fruit& lead = fruit[0];
-		float lx = lead.x0, ly;
-		const float originY = BOT_Y + CART_TOP;
-		{
-			float p = clamp01((t - lead.launch) / (LOCK - lead.launch));
-			float e = 1 - (1 - p) * (1 - p) * (1 - p);
-			ly = originY + (LOCK_Y - originY) * e;
-			if (t >= LOCK) ly = LOCK_Y + 2 * std::round(std::sin((t - LOCK) * 0.006));	// a bob, in whole look-pixels
-		}
+		float lx = lead.x0, ly = leadY(t);
+		const float originY = BOT_Y + cartTop;
 		// the white in the glow: the lead first, the others after, in steps
 		float gp = clamp01((t - FOLLOW_END) / (WHITE - FOLLOW_END));
 		int leadWhite = std::min(4, (int)(gp * 2.0f * 4)), restWhite = std::min(4, (int)(std::max(0.0f, gp - 0.3f) * 1.6f * 4));

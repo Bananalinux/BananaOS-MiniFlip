@@ -45,6 +45,10 @@ namespace banana
 		// every Settings row's help and every game page row's (as the panel would lay it out now: the language's too)
 		// that doesn't fit its box at the smallest size, one line each to log; and how many were checked (ui/tests)
 		int helpCheck(const std::function<void(const std::string&)>& log);
+		// every group tile and the rows reachable from them (subpages followed), with each row's choices, as this board
+		// shows them: the test script's "texts" (a one-screen board's must not speak of a second screen)
+		int textsCheck(const std::function<void(const std::string&)>& log);
+		std::string pgLabel(int r) const;
 		std::string helpShown(const std::string& key);	// a row's help as the panel words it now, in the language loaded ("" for no such row)
 		Settings(rnds::Backend* be, const std::string& assets, const std::string& dataDir, float scale, const std::string& variant);
 		void setVariant(const std::string& variant);	// "dark", "light", or "carts" (dark, in Inter: setFontDir first)
@@ -216,6 +220,14 @@ namespace banana
 		Result press(Key k);
 		Result touch(float x, float y, bool down);	// bottom panel, device px
 		void render();
+		// one screen (the Miyoo Mini Flip): every page's bottom-screen part drawn on screen 0 and its top-screen part on
+		// screen 1, which the one-screen display doesn't show; the groups and a group's rows drawn for the one screen
+		// instead (renderFlipGroups, renderFlipList: research/miyoo-mini-flip's mockups 9 and 10, the card beside the
+		// list), and only the Flip's own rows (boardRows). Set from the board (mmflip) before the rows are made
+		bool oneScreen = false;
+		// the Theme setting as the menu draws it: on the Flip its own theme in place of the RG DS's built-in ones (main.cpp's
+		// readOwn): read from the card alone, Settings offered the dark theme's colours and drew itself in it
+		std::string themeSetting() const;
 		// the textures the pages keep (the headless test's mem): their entries, the bytes they hold, the byte budget
 		struct CacheStats { size_t entries = 0, bytes = 0, budget = 0; };
 		CacheStats cacheStats() const;
@@ -235,6 +247,7 @@ namespace banana
 		// the volume or brightness keys' level: a small bubble near the bottom of the panel, its label, the percent and
 		// a bar (drawn like notice)
 		void level(const std::string& label, int percent);
+		void volumeChanged();	// the Flip: a volume key changed BananaFront's level (flipd): the Volume row read again
 		// Parental controls' play time left today (minutes, rounded up), as a pill centred on (cx, cy) on the top
 		// screen, over every theme's status bar: in the accent, red for the last 5 minutes; "20 min" and no "left" when
 		// it wouldn't fit in room
@@ -285,6 +298,12 @@ namespace banana
 		const Item* itemByKey(const std::string& key) const;	// the first row with that key, or none
 		Result pressGroups(Key k);
 		void renderGroups();
+		void boardRows();	// the Flip's rows and groups (oneScreen), out of the RG DS's
+		void renderFlipGroups();
+		void renderFlipList();
+		// a row's value as the list shows it (a choice's name, a page's summary: Network's network...); nameValue: a
+		// name as it is (a network's, the DS's), not translated
+		std::string rowValue(int i, bool& nameValue);
 		bool downOnRow = false;
 		float downX = 0, downY = 0;
 		std::string about, wifiInfo, ip;
@@ -615,6 +634,11 @@ namespace banana
 		int utop = 0;					// the page's first row shown
 		std::string updateTool, runDir, updatesDir;
 		std::string backlightDir, volumeTool;	// /sys/class/backlight and the volume script (the tests name their own)
+		// the Flip's (oneScreen): the brightness (5-100) and volume (0-100) levels are files in BananaFront's data, which
+		// BananaFront and flipd share: flipd sets the backlight from its file, BananaFront the sound from its own (the
+		// menu has none on the Flip). BANANAFRONT_DATA, else /data/bananafront
+		std::string bfData;
+		const char* sysd() const { return oneScreen ? "flipd" : "bananad"; }	// the system service poke() signals
 		double nextLevels = 0;		// when the open Volume and brightness rows look at their levels again (#362: the keys change them)
 		bool levelsShowing() const;
 	public:
@@ -1022,7 +1046,8 @@ namespace banana
 		bool glassBox(const std::string& kind, bool on, float x, float y, float w, float h);
 		// the screen being drawn (a Glass theme's panels show their screen's picture)
 		int scr = 0;
-		void beginScreen(int n) { scr = n; be->beginScreen(n); }
+		void beginScreen(int n) { scr = n; be->beginScreen(oneScreen ? (n == 1 ? 0 : 1) : n); }
+		float faceY = 422;	// the B / A chips' top (the bottom screen's bar; the one-screen pages' strip)
 		float text(const std::string& t, bool medium, float size, float x, float top, const rnds::Color& c, bool upper = false, float ls = 0, bool measureOnly = false);
 		void wrapped(const std::string& t, float size, float x, float top, float width, int maxLines, const rnds::Color& c);
 		// text in a box of `width`: as it is when it fits, else cut with "...", or scrolling while picked (a marquee);
@@ -1079,6 +1104,8 @@ namespace banana
 		int readAt(const std::string& path);
 		void keepReadAt(const std::string& path, int line);
 		static constexpr int ROWS = 5;
+		// the main list's rows in view: five on the bottom screen, eight beside the card on one screen
+		int listRows() const { return oneScreen ? 5 : ROWS; }	// (the Flip: five tall rows, read at arm's length)
 		static constexpr float SETUP_Y = 82, SETUP_PITCH = 66, SETUP_H = 58;	// the setup's choices on the bottom panel
 	};
 

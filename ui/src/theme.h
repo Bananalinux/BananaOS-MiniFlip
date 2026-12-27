@@ -12,6 +12,7 @@ namespace banana
 
 	// a theme's .json: "user:<name>" from the card or the image, "file:<path>" any file (headless runs); else ""
 	std::string themePath(const std::string& value);
+	const char* imageThemesDir();	// the image's themes (/usr/share/banana/themes)
 
 	struct UserTheme { std::string value, name; };	// "user:ocean", the theme's own name ("Ocean")
 	std::vector<UserTheme> userThemes();				// the card's first, then the image's (a card file of the same name wins)

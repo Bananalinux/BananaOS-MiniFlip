@@ -6,7 +6,8 @@ PKG_CONFIG ?= pkg-config
 ALSA ?= 1
 CXXFLAGS ?= -O2
 override CXXFLAGS += -std=c++17 -Wall -Wno-unused-function
-override LDLIBS += -lpthread
+# (-ldl: dlopen is in libdl before glibc 2.34, the Miyoo Mini Flip's 2.28 among them; an empty stub after)
+override LDLIBS += -lpthread -ldl
 
 SRC = src/main.cpp src/recorder.cpp src/lang.cpp src/soft.cpp src/kms.cpp src/colors.cpp src/input.cpp src/library.cpp src/sound.cpp src/splash.cpp src/arrival.cpp src/settings.cpp src/glass.cpp src/parental.cpp src/settings_parental.cpp src/speaker_eq.cpp src/settings_pal.cpp src/settings_defaults.cpp src/wifi.cpp src/bluetooth.cpp src/zip.cpp src/zipdir.cpp src/carts.cpp src/cart3d.cpp src/theme.cpp src/pokemon.cpp src/pokemap.cpp src/gamecomp.cpp src/vkbd.cpp src/json.cpp src/expr.cpp src/layout.cpp src/fileops.cpp src/settings_files.cpp src/settings_text.cpp src/textfile.cpp src/complink.cpp src/bcomp.c rnds/RndsRaster.cpp rnds/RndsUI.cpp src/settings_gamepanel.cpp src/gamesync.cpp
 # (the DS Pokémon companion: the overlay BananaDS shows, its pages, the ROM reader, the guide data)
@@ -20,6 +21,13 @@ SRC += src/settings_servers.cpp src/nas.cpp src/sysfolders.cpp src/fetch/names.c
 # (the Achievements page: a game's list from RetroAchievements, the game identified with rcheevos' rhash)
 SRC += src/achievements.cpp src/settings_achievements.cpp
 PKGS = freetype2 libdrm zlib
+# FBDEV=1: the display on a framebuffer (src/fbdev.cpp: the Miyoo Mini Flip's fb0, one screen, turned 180°) in place of
+# KMS (src/kms.cpp), and no libdrm
+FBDEV ?= 0
+ifeq ($(FBDEV),1)
+SRC := $(filter-out src/kms.cpp,$(SRC)) src/fbdev.cpp
+PKGS = freetype2 zlib
+endif
 UI_COMMON_FLAGS = -Isrc -I$(RC)/include $(shell $(PKG_CONFIG) --cflags $(PKGS) 2>/dev/null)
 UI_LIBS = $(shell $(PKG_CONFIG) --libs $(PKGS))
 ifeq ($(ALSA),1)
@@ -30,9 +38,13 @@ endif
 # enabling parallel -j builds, incremental rebuilds with -MMD -MP header tracking, and ccache hits
 OBJ_DIR = obj/$(notdir $(CXX))
 COMMON_SRC = $(filter-out src/sound.cpp,$(SRC))
+# MIAO=1 (the Flip build's, FBDEV=1, by default): the menu's sounds through SigmaStar's MI AO, the device's own
+# libraries opened at run time (its ALSA plays at 2/3 speed)
+MIAO ?= $(FBDEV)
+SOUND_OBJ = $(if $(filter 1,$(MIAO)),$(OBJ_DIR)/src/sound-miao.o,$(OBJ_DIR)/src/sound-a$(ALSA).o)
 UI_OBJ = $(patsubst %.cpp,$(OBJ_DIR)/%.o,$(filter %.cpp,$(COMMON_SRC))) \
 	$(patsubst %.c,$(OBJ_DIR)/%.o,$(filter %.c,$(COMMON_SRC))) \
-	$(OBJ_DIR)/src/sound-a$(ALSA).o
+	$(SOUND_OBJ)
 
 $(OBJ_DIR)/%.o: %.cpp
 	@mkdir -p $(dir $@)
@@ -50,6 +62,10 @@ $(OBJ_DIR)/src/sound-a0.o: src/sound.cpp
 $(OBJ_DIR)/src/sound-a1.o: src/sound.cpp
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) $(UI_COMMON_FLAGS) -DBANANA_ALSA $(shell $(PKG_CONFIG) --cflags alsa) -MMD -MP -c -o $@ $<
+
+$(OBJ_DIR)/src/sound-miao.o: src/sound.cpp
+	@mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS) $(UI_COMMON_FLAGS) -DBANANA_MIAO -MMD -MP -c -o $@ $<
 
 # rcheevos' rhash (third_party/rcheevos: only its hashing): C, so built with CC, its objects linked in (no archive: the
 # host's ar may not index a cross build's objects); a folder per compiler, so a host build's objects never go into a
@@ -185,6 +201,14 @@ tests/json-test: tests/json-test.cpp $(OBJ_DIR)/src/json.o src/json.h
 tests/wav-test: tests/wav-test.cpp src/sound.cpp src/sound.h
 	$(CXX) $(CXXFLAGS) -Isrc -o $@ tests/wav-test.cpp -lpthread
 
+# the Flip's MI AO output against stand-in libraries that write down what they're asked (tests/run.sh runs it)
+tests/fake-miao/libmi_ao.so: tests/fake-miao.c
+	@mkdir -p $(dir $@)
+	$(CC) -O2 -Wall -shared -fPIC -o $@ $<
+	ln -sf libmi_ao.so tests/fake-miao/libmi_sys.so
+tests/sound-miao-test: tests/sound-miao-test.cpp $(OBJ_DIR)/src/sound-miao.o src/sound.h tests/fake-miao/libmi_ao.so
+	$(CXX) $(CXXFLAGS) -Isrc -o $@ tests/sound-miao-test.cpp $(OBJ_DIR)/src/sound-miao.o -lpthread -ldl
+
 # theme sound reload through ALSA's file/null plugins (requires ALSA development files)
 tests/sound-reload-test: tests/sound-reload-test.cpp $(OBJ_DIR)/src/sound-a1.o src/sound.h
 	$(CXX) $(CXXFLAGS) -DBANANA_ALSA -Isrc -o $@ tests/sound-reload-test.cpp $(OBJ_DIR)/src/sound-a1.o $(shell $(PKG_CONFIG) --cflags --libs alsa) -lpthread
@@ -207,6 +231,10 @@ tests/away-test: tests/away-test.cpp src/away.h
 
 # a failed atomic commit's one retry (blocking, after a delay, with ALLOW_MODESET), its flags and its log lines
 # (tests/run.sh runs it)
+# the framebuffer display (FBDEV=1) on a file standing in for fb0: the 180° copy, the pages, the colours
+tests/fbdev-test: tests/fbdev-test.cpp src/fbdev.cpp src/kms.h src/colors.cpp src/colors.h
+	$(CXX) $(CXXFLAGS) -Isrc -o $@ tests/fbdev-test.cpp src/colors.cpp
+
 tests/kms-retry-test: tests/kms-retry-test.cpp src/kms_retry.h
 	$(CXX) $(CXXFLAGS) -Isrc -o $@ tests/kms-retry-test.cpp
 
@@ -257,7 +285,7 @@ install:
 
 clean:
 	rm -rf obj rc-obj
-	rm -f tests/kms-retry-test tests/sd2-race-test tests/arcade-tile-test tests/pico8-art-test tests/portmaster-art-test tests/sound-reload-test tests/paths-test tests/vault-test tests/gamesync-test tests/guide-test tests/textfile-test tests/json-test
+	rm -f tests/kms-retry-test tests/fbdev-test tests/sd2-race-test tests/arcade-tile-test tests/pico8-art-test tests/portmaster-art-test tests/sound-reload-test tests/paths-test tests/vault-test tests/gamesync-test tests/guide-test tests/textfile-test tests/json-test
 	rm -f banana-ui banana-leaseshim.so libasound_module_pcm_banana_eq.so banana-scrape banana-sync banana-bshare banana-fetch tests/pokemon-test tests/gamecomp-test tests/input-test tests/wav-test tests/eq-test tests/lang-raw-test tests/lang-test tests/complink-test tests/nds-pages-test tests/nds-rom-test tests/nds-rom-dump tests/nds-ram-test tests/nds-logic-test tests/nds-romfile-test tests/nds-townmap-test tests/gba-live-test tests/gba-pages-test tests/gba-rom-test tests/gba-items-gen tests/soft-base-test tests/gba-exp-test tests/gba-expitems-gen tests/gba-hidden-items tests/ach-test tests/boxart-pick-test tests/gbarun-test tests/settings-test tests/playtime-test tests/away-test
 	rm -f tests/pbp-test
 	rm -f tests/colors-test
@@ -340,4 +368,4 @@ tests/soft-base-test: tests/soft-base-test.cpp $(OBJ_DIR)/src/soft.o src/soft.h
 tests/nds-logic-test: tests/nds-logic-test.cpp $(OBJ_DIR)/src/nds/logic.o $(OBJ_DIR)/src/nds/session.o $(NDS_RAM_OBJ) $(wildcard src/nds/*.h)
 	$(CXX) $(CXXFLAGS) -Isrc -o $@ tests/nds-logic-test.cpp $(OBJ_DIR)/src/nds/logic.o $(OBJ_DIR)/src/nds/session.o $(NDS_RAM_OBJ)
 
--include $(patsubst %.o,%.d,$(UI_OBJ) $(SYNC_OBJ) $(OBJ_DIR)/src/scrape.o $(OBJ_DIR)/src/bshare.o $(OBJ_DIR)/src/sound-a0.o $(OBJ_DIR)/src/sound-a1.o $(FETCH_OBJ))
+-include $(patsubst %.o,%.d,$(UI_OBJ) $(SYNC_OBJ) $(OBJ_DIR)/src/scrape.o $(OBJ_DIR)/src/bshare.o $(OBJ_DIR)/src/sound-a0.o $(OBJ_DIR)/src/sound-a1.o $(OBJ_DIR)/src/sound-miao.o $(FETCH_OBJ))

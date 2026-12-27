@@ -103,7 +103,11 @@ make -s -C "$HERE" tests/lang-raw-test >/dev/null && "$HERE/tests/lang-raw-test"
 make -s -C "$HERE" tests/eq-test >/dev/null && "$HERE/tests/eq-test" > "$OUT/eq-test.log" || { echo "FAIL the speaker EQ: $(grep FAIL "$OUT/eq-test.log" | head -3)"; fail=1; }
 # the menu's WAV reader: a theme's broken sample rate is refused, not divided by
 make -s -C "$HERE" tests/wav-test >/dev/null && "$HERE/tests/wav-test" "$OUT" 2> "$OUT/wav-test.log" || { echo "FAIL the menu's WAV reader: $(grep FAIL "$OUT/wav-test.log" | head -3)"; fail=1; }
+# the Miyoo Mini Flip's menu sounds through MI AO, against stand-ins for its libraries (from ui/: they're in tests/fake-miao)
+(cd "$HERE" && make -s tests/sound-miao-test >/dev/null && ./tests/sound-miao-test > "$OUT/sound-miao-test.log" 2>&1) ||
+    { echo "FAIL the Flip's menu sounds: $(grep FAIL "$OUT/sound-miao-test.log" | head -3)"; fail=1; }
 # a failed atomic commit is logged and retried once with ALLOW_MODESET (kms.cpp's light-up)
+make -s -C "$HERE" tests/fbdev-test >/dev/null && "$HERE/tests/fbdev-test" 2> "$OUT/fbdev-test.log" || { echo "FAIL the framebuffer display: $(grep FAIL "$OUT/fbdev-test.log" | head -3)"; fail=1; }
 make -s -C "$HERE" tests/kms-retry-test >/dev/null && "$HERE/tests/kms-retry-test" 2> "$OUT/kms-retry-test.log" || { echo "FAIL the display's commit retry: $(grep FAIL "$OUT/kms-retry-test.log" | head -3)"; fail=1; }
 make -s -C "$HERE" tests/colors-test >/dev/null && "$HERE/tests/colors-test" "$OUT" 2> "$OUT/colors-test.log" || { echo "FAIL the screen colours' file: $(grep FAIL "$OUT/colors-test.log" | head -3)"; fail=1; }
 # settings.conf made whole at the start: Swap A/B and X/Y, two rows now (#343), as a card from before had it
@@ -1494,6 +1498,8 @@ for size in 640x480 1024x768; do
         --script "ndsoverlay" 2> "$OUT/$size-ndsoverlay.log" ||
         { echo "FAIL $size: the DS companion's overlay: $(grep -h 'FAIL\|ndsoverlay:' "$OUT/$size-ndsoverlay.log" | head -2)"; fail=1; }
 done
+# the Miyoo Mini Flip's one-screen theme at 752 x 560: its 376 x 280 canvas at exactly 2x (layout.cpp's "canvas")
+OUT="$OUT" sh "$HERE/tests/flip-theme.sh" || fail=1
 # systems.conf's pick (main.cpp pickRun) and its integration with gbaRunFor (#322)
 OUT="$OUT" FX="$FX" sh "$HERE/tests/pick-test.sh" || fail=1
 # ColecoVision & Game & Watch discovery, menu launch and systems.history upgrade

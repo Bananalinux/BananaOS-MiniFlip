@@ -11,9 +11,10 @@
 
 namespace banana
 {
-	// (BANANA_THEMES: another folder for the card's, the host's tests)
+	// (BANANA_THEMES, BANANA_IMAGE_THEMES: other folders for the card's and the image's, the host's tests)
 	static const char* const CARD_DIR = getenv("BANANA_THEMES") && *getenv("BANANA_THEMES") ? getenv("BANANA_THEMES") : "/data/banana/themes";
-	static const char* IMAGE_DIR = "/usr/share/banana/themes";
+	static const char* const IMAGE_DIR = getenv("BANANA_IMAGE_THEMES") && *getenv("BANANA_IMAGE_THEMES") ? getenv("BANANA_IMAGE_THEMES") : "/usr/share/banana/themes";
+	const char* imageThemesDir() { return IMAGE_DIR; }
 
 	// ---- a small JSON reader: objects, strings, numbers, true/false/null, arrays skipped; enough for a theme --------
 	struct Json

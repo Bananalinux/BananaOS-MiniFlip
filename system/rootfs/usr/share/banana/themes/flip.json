@@ -1,0 +1,197 @@
+{
+  // Flip: BananaOS on the Miyoo Mini Flip, one 752 x 560 screen, as research/miyoo-mini-flip/PLAN.md section 6 draws it.
+  // The canvas is 376 x 280 so the panel draws it at exactly 2x (Pixelify Sans and the pixel art stay sharp). The
+  // bottom 40 units (80 px) are the strip: the button hints here, a banana border under a game. The 360 x 240 above it
+  // from x 8 is where a GBA game appears at 3x, so starting a game grows the cart's picture into that box.
+  // Only the "top" screen is drawn: the Flip has one.
+  "name": "Flip",
+  "author": "BananaOS",
+  "base": "dark",
+  // (no accent of its own: the one Settings > Theme options picks, yellow, #f0b429, unless another is picked)
+  "colors": { "screenBg": "#17161c", "ink": "#f1ede2", "muted": "#8e8a80" },
+  "font": "pixel",
+  "canvas": { "w": 376, "h": 280 },
+
+  "vars": {
+    "bg": "#17161c",
+    "card": "#1f1e25",
+    "line": "#34323c",
+    "cart": "#3b3942",
+    "cartEdge": "#4b4953",
+    "ink": "#f1ede2",
+    "soft": "#8e8a80",
+    "hi": "=accent",
+    "strip": "#0f0e13"
+  },
+
+  // the shelf runs across: left and right move one game, up and down five; L and R change shelf (the collections
+  // Recently played and Favorites, then the systems: library.cpp puts the collections first)
+  "input": {
+    "library": { "left": "prev", "right": "next", "up": "prev:5", "down": "next:5", "l": "prevSystem", "r": "nextSystem" },
+    "home": { "left": "prev", "right": "next", "up": "none", "down": "none" }
+  },
+  "hints": {
+    "home": [["A", "Open"]],
+    "library": [["A", "Play"], ["Y", "Favourite"]]
+  },
+
+  // the shelf's move: one timed move of 130 ms, past the place a little and back (scrollEase). The carts' places follow
+  // the eased scroll as it is: smoothed again they started each frame's move afresh and stood still until the scroll
+  // had settled, 0.5-0.7 s after a press on the device. No settle time: nothing here plays after a move
+  "behavior": { "launchMs": 650, "scrollMs": 130, "scrollEase": "bounce", "settleMs": 0, "cues": { "insert": 300 } },
+
+  "components": {
+    // the top line: the clock and the battery as a banana with its percent: going brown as it empties, green while it
+    // charges (an unripe one filling up: it showed no sign of the charger at all). Not the system's name and its games:
+    // the shelf's tab and the home screen say them already, and the screen is too small to say a thing twice (the user)
+    "status": {
+      "type": "group", "x": 0, "y": 0, "w": "100%", "h": 30,
+      // (gone as a game starts: the game's picture takes the whole box above the strip)
+      "opacity": "=view == 'launch' ? 1 - easeOut(launch.progress) : 1",
+      "children": [
+        { "type": "text", "right": 76, "y": 9, "w": 44, "align": "right", "text": "{clock}", "font": "pixel-medium", "size": 10, "color": "=ink" },
+        { "type": "image", "src": "flip/banana.png", "fit": "pixel", "right": 44, "y": 7, "w": 14, "h": 14,
+          "tint": "=charging ? '#7ae07a' : battery < 0 || battery > 66 ? '#ffffff' : battery > 33 ? '#e8c77a' : '#a0703c'", "visible": "=battery >= 0" },
+        { "type": "text", "right": 14, "y": 9, "w": 30, "align": "right", "text": "=battery < 0 ? '' : battery + '%'",
+          "font": "pixel-medium", "size": 10, "color": "=ink" }
+      ]
+    },
+    // the 80 px strip: the banana chip and the buttons
+    "strip": {
+      "type": "group", "x": 0, "y": 240, "w": "100%", "h": 40,
+      "children": [
+        { "type": "rect", "fill": "=strip" },
+        { "type": "rect", "h": 1, "fill": "=line" },
+        { "type": "group", "x": 12, "y": 10, "w": 20, "h": 20, "radius": 3, "border": 1, "borderColor": "=line", "fill": "=card",
+          "children": [ { "type": "image", "src": "flip/banana.png", "fit": "pixel", "x": 3, "y": 3, "w": 14, "h": 14 } ] },
+        { "type": "list", "source": "hints", "direction": "row", "x": 40, "y": 8, "w": 330, "h": 24, "gap": 5, "flow": true,
+          "scrollMode": "none", "item": { "use": "hint" } }
+      ]
+    },
+    // a button: its key in a cream chip, what it does beside it, in an outlined pill (the first one in yellow)
+    "hint": {
+      "type": "group", "layout": "row", "gap": 4, "align": "center", "h": 24, "padding": 3.5, "radius": 4,
+      "border": 1, "borderColor": "=i == 0 ? hi : '#d9d4c7'",
+      "children": [
+        { "type": "group", "layout": "row", "padding": 2, "h": 15, "radius": 2, "fill": "=ink",
+          "children": [ { "type": "text", "y": -1, "text": "{item.key}", "font": "pixel-medium", "size": 9, "color": "=bg" } ] },
+        { "type": "text", "y": 0.5, "text": "{item.label}", "font": "pixel-medium", "size": 10, "color": "=ink" }
+      ]
+    },
+    // a GBA cartridge, 72 x 54 at rest: the grip's ridges, the label window with the game's picture (its name is the
+    // card's, under the carts: not on the cart too)
+    "cart": {
+      "type": "group", "w": 72, "h": 54,
+      "children": [
+        { "type": "rect", "x": -3, "y": -3, "w": 78, "h": 60, "radius": 6, "fill": "transparent", "border": 2, "borderColor": "=hi",
+          "visible": "=sel" },
+        // (sized, not filling the group: a rect that fills its parent takes the parent's scaled size and was scaled again)
+        { "type": "rect", "w": 72, "h": 54, "radius": 4, "fill": "=cart", "border": 1, "borderColor": "=cartEdge" },
+        { "type": "list", "source": "range", "count": 12, "direction": "row", "x": 15, "y": 3, "w": 42, "h": 3,
+          "itemW": 2, "gap": 1.5, "scrollMode": "none",
+          "item": { "type": "rect", "w": 2, "h": 3, "fill": "#2a2830" } },
+        { "type": "image", "src": "{item.art}", "fallback": "{item.icon}", "fit": "cover", "x": 5, "y": 9, "w": 62, "h": 40,
+          "radius": 2, "placeholder": "#26252c" }
+      ]
+    },
+    // a tag on the card: a pill, yellow for the first
+    "tag": {
+      "type": "group", "layout": "row", "padding": 3, "h": 14, "radius": 2, "border": 1,
+      "borderColor": "=first ? hi : '#55525c'", "fill": "=first ? hi : 'transparent'",
+      "children": [ { "type": "text", "y": -0.5, "text": "{label}", "font": "pixel-medium", "size": 8.5, "color": "=first ? bg : ink" } ]
+    },
+    // a number and its name under it (the card's stats)
+    "stat": {
+      "type": "group", "w": 100, "h": 30,
+      "children": [
+        { "type": "text", "text": "{value}", "font": "pixel-medium", "size": 12, "color": "=ink" },
+        { "type": "text", "y": 17, "text": "{upper(name)}", "size": 8, "spacing": 0.5, "color": "=soft" }
+      ]
+    }
+  },
+
+  "screens": {
+    "all": { "top": [ { "use": "status" }, { "use": "strip" } ] },
+
+    // home: the systems (the Flip starts with one, Game Boy Advance): a row of tiles, A opens its shelf
+    "home": {
+      "top": [
+        { "type": "rect", "fill": "=bg", "h": 240 },
+        { "type": "list", "source": "systems", "direction": "free", "x": 0, "y": 40, "w": 376, "h": 150, "range": 3,
+          "item": {
+            "type": "group", "x": "=188 + pos * 120", "y": 75, "w": 96, "h": 96, "anchor": "center",
+            "scale": "=1 + 0.25 * max(0, 1 - abs(pos))",
+            "fill": "=card", "radius": 8, "border": "=sel ? 2 : 1", "borderColor": "=sel ? hi : line",
+            "children": [
+              { "type": "image", "src": "{item.icon}", "fit": "pixelContain", "x": 48, "y": 44, "w": 64, "h": 64, "anchor": "center" }
+            ]
+          } },
+        { "type": "text", "x": 0, "w": "100%", "y": 180, "align": "center", "text": "{sys.name}", "font": "pixel-medium", "size": 16, "color": "=ink" },
+        { "type": "text", "x": 0, "w": "100%", "y": 206, "align": "center",
+          "text": "=sys.app ? 'App' : plural(sys.games, 'game') + (sys.played > 0 ? '  ·  ' + sys.played + ' played' : '')",
+          "size": 10, "color": "=soft" }
+      ]
+    },
+
+    // the shelf of one system's games, as the mockup's home: the carts, the selected one's card under them
+    "library": {
+      "top": [
+        { "type": "rect", "fill": "=bg", "h": 240 },
+        // the shelves, L and R between them: the collections and the systems (not the apps), the open one outlined
+        { "type": "rect", "x": 16, "y": 31, "w": 14, "h": 15, "radius": 2, "fill": "=ink", "visible": "=systems.count > 1" },
+        { "type": "text", "x": 19.5, "y": 32.5, "text": "L", "font": "pixel-medium", "size": 9, "color": "=bg", "visible": "=systems.count > 1" },
+        { "type": "rect", "right": 16, "y": 31, "w": 14, "h": 15, "radius": 2, "fill": "=ink", "visible": "=systems.count > 1" },
+        { "type": "text", "right": 19.5, "y": 32.5, "w": 7, "text": "R", "font": "pixel-medium", "size": 9, "color": "=bg", "visible": "=systems.count > 1" },
+        { "type": "list", "source": "systems", "direction": "row", "x": 38, "y": 30, "w": 300, "h": 17, "gap": 8, "flow": true,
+          "scrollMode": "center",
+          "item": { "type": "group", "layout": "row", "padding": 3, "h": 16, "radius": 3, "border": 1,
+            "borderColor": "=item.index == sys.index ? ink : 'transparent'", "visible": "=!item.app",
+            "children": [ { "type": "text", "y": -0.5, "text": "{item.name}", "font": "pixel-medium", "size": 9,
+              "color": "=item.index == sys.index ? ink : soft" } ] } },
+        { "type": "text", "x": 0, "w": "100%", "y": 100, "align": "center", "text": "{empty.title}", "font": "pixel-medium", "size": 14, "color": "=ink", "visible": "=empty" },
+        { "type": "text", "x": 40, "w": 296, "y": 122, "align": "center", "text": "{empty.hint}", "size": 10, "color": "=soft", "visible": "=empty", "wrap": true },
+        // the carts: the selected one in the middle, a size up, its neighbours sliding past
+        { "type": "list", "source": "games", "direction": "free", "x": 0, "y": 49, "w": 376, "h": 89, "range": 3, "clip": true,
+          "item": {
+            "type": "group", "use": "cart", "x": "=188 + pos * 82 + sign(pos) * 16 * min(1, abs(pos))", "y": 44.5, "anchor": "center",
+            "scale": "=1 + 0.42 * max(0, 1 - abs(pos))", "opacity": "=1 - 0.25 * min(1, abs(pos))"
+          } },
+        // the card: what the game page says, so A plays at once. Its tags: the genre (not the system: its tab is above),
+        // the year, Favourite; no "12 / 1071"
+        { "type": "group", "x": 16, "y": 139, "w": 344, "h": 97, "fill": "=card", "radius": 6, "border": 1, "borderColor": "=line",
+          "visible": "=!empty",
+          "children": [
+            { "type": "group", "x": 10, "y": 7, "h": 14, "layout": "row", "gap": 4,
+              "children": [
+                { "use": "tag", "with": { "label": "{game.genre}", "first": true }, "visible": "=game.genre != ''" },
+                { "use": "tag", "with": { "label": "{game.year}", "first": "=game.genre == ''" }, "visible": "=game.year != ''" },
+                { "use": "tag", "with": { "label": "Favourite", "first": "=game.genre == '' && game.year == ''" }, "visible": "=game.fav" }
+              ] },
+            { "type": "text", "x": 10, "y": 24, "w": 324, "text": "{game.title}", "font": "pixel-medium", "size": 15, "color": "=ink" },
+            { "type": "text", "x": 10, "y": 45, "w": 324, "size": 9, "color": "=soft",
+              "text": "=game.last != '' ? 'Last played ' + lower(game.last) : either(game.sub, 'Not played yet')" },
+            { "type": "group", "x": 10, "y": 61, "w": 324, "h": 30, "layout": "row", "gap": 12,
+              "children": [
+                { "use": "stat", "with": { "value": "=either(game.time, '0m')", "name": "Played" } },
+                { "use": "stat", "with": { "value": "=either(game.plays, '0')", "name": "Times" } },
+                { "use": "stat", "with": { "value": "=game.achB > 0 ? game.achA + ' / ' + game.achB : '-'", "name": "Achievements" } }
+              ] }
+          ] }
+      ]
+    },
+
+    // A: the cart's picture grows into the 360 x 240 box where the game appears (3x: 720 x 480 at 16, 0), the shelf
+    // fades to black behind it; the strip under it stays
+    "launch": {
+      "top": [
+        { "type": "rect", "fill": "=bg", "h": 240 },
+        { "type": "rect", "fill": "#000000", "h": 240, "opacity": "=easeOut(launch.progress)" },
+        { "type": "image", "src": "{game.art}", "fallback": "{sys.icon}", "fit": "cover",
+          // (from the selected cart's window: the cart at 1.42x around 188, 94)
+          "x": "=lerp(144, 8, easeInOut(launch.progress))", "y": "=lerp(68.5, 0, easeInOut(launch.progress))",
+          "w": "=lerp(88, 360, easeInOut(launch.progress))", "h": "=lerp(57, 240, easeInOut(launch.progress))",
+          "radius": "=2 * (1 - launch.progress)", "placeholder": "#26252c" }
+      ]
+    }
+  }
+}

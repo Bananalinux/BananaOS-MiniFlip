@@ -255,6 +255,7 @@ namespace banana
 		: be(b), assets(a), data(d), s(scale), light(variant == "light")
 	{
 		budget = (size_t)(CACHE_1X * (double)s * s);
+		if (banana::smallMemory()) budget = std::min(budget, (size_t)3 << 20);	// (the Flip: board.h)
 		R = rnds::Font::load(assets + "/fonts/PixelifySans-Regular.ttf");
 		M = rnds::Font::load(assets + "/fonts/PixelifySans-Medium.ttf");
 		const char* tool = getenv("BANANA_WIFI");	// the test's stand-in
@@ -271,7 +272,17 @@ namespace banana
 		const char* vt = getenv("BANANA_VOLUME");	// (the test's stand-in for the volume script)
 		volumeTool = vt ? vt : "/usr/libexec/banana/volume";
 		updatesDir = data + "/updates";
+		oneScreen = banana::detectBoard() == "mmflip";	// (before build: boardRows picks the Flip's rows)
+		const char* bfd = getenv("BANANAFRONT_DATA");
+		bfData = bfd && *bfd ? bfd : "/data/bananafront";
 		build();
+	}
+
+	std::string Settings::themeSetting() const
+	{
+		std::string t = getConfValue(data + "/settings.conf", "theme", "dark");
+		if (oneScreen && t.compare(0, 5, "user:") != 0 && t.compare(0, 5, "file:") != 0) t = "user:flip";
+		return t;
 	}
 
 	void Settings::setVariant(const std::string& value)
@@ -610,8 +621,11 @@ namespace banana
 		// the Sound page (Look & sound > Sound)
 		{
 			const char* SO = "Sound";
-			add(SO, "music", "Volume", "The speakers or headphones. The volume keys change it anywhere.", "", "",
-				{ "0%", "10%", "20%", "30%", "40%", "50%", "60%", "70%", "80%", "90%", "100%" }, { "0", "10", "20", "30", "40", "50", "60", "70", "80", "90", "100" }, Item::VOLUME);
+			// (the Flip in steps of 5, as its volume keys step (flipd): in tens, a level the keys left at 55 showed as 60 and
+			// a step from it skipped 65, 2026-12-21)
+			std::vector<std::string> vn, vv;
+			for (int p = 0; p <= 100; p += oneScreen ? 5 : 10) { vn.push_back(std::to_string(p) + "%"); vv.push_back(std::to_string(p)); }
+			add(SO, "music", "Volume", "The speakers or headphones. The volume keys change it anywhere.", "", "", vn, vv, Item::VOLUME);
 			add(SO, "music", "Menu sounds", "The menu's clicks, and the cartridge sound when a game starts.", menu, "sounds",
 				{ "Normal", "Quiet", "Off" }, { "on", "quiet", "off" });
 			hint({ "The menu plays its sounds.", "The menu's sounds, softer than the games.", "The menu is silent. Games keep their sound." });
@@ -1306,6 +1320,7 @@ namespace banana
 			const int ra = rank[a.section], rb = rank[b.section];
 			return ra != rb ? ra < rb : place(a.section, a.label) < place(b.section, b.label);
 		});
+		boardRows();
 	}
 
 	void Settings::load(Item& it)
@@ -1335,7 +1350,7 @@ namespace banana
 			// a theme with its own accent: the row says so and has nothing to pick (it came back to life when the theme
 			// changes: the Theme row loads it again)
 			// a theme with its own shades of some ("accents"): those
-			std::string theme = getConfValue(data + "/settings.conf", "theme", "dark");
+			std::string theme = themeSetting();
 			bool own = themeSetsAccent(theme);
 			std::vector<AccentName> list = themeAccents(theme);
 			if (list.empty()) list = ACCENT_NAMES;
@@ -1352,6 +1367,13 @@ namespace banana
 			// backlight's now, in tenths
 			// (the backlight's own level before the saved one: bananad keeps that a moment after a brightness key, and
 			// the keys' change showed here only after it, #362)
+			if (oneScreen)
+			{
+				// the Flip's level, 5-100 (flipd writes the backlight's at its start when there is none yet)
+				int l = atoi(readLine(bfData + "/brightness").c_str());
+				it.at = l <= 0 ? 4 : std::min(9, std::max(0, (l + 5) / 10 - 1));
+				return;
+			}
 			int i = it.key == "bottom" ? 1 : 0, pm = backlightPair(runDir + "/dim", i);	// (dimmed now: the level before)
 			if (pm <= 0)
 			{
@@ -1367,6 +1389,14 @@ namespace banana
 		{
 			// the playing card's level, from the volume script (bananad writes which card plays), in the background: the
 			// script took ~22 ms on the RG DS, a fifth of every Settings open; update() puts its answer on the row
+			if (oneScreen)
+			{
+				// the Flip's: BananaFront's level, 75 until one is set (audio_miao.c)
+				std::string l = readLine(bfData + "/volume");
+				int v = l.empty() ? 75 : atoi(l.c_str());
+				it.at = std::min(20, std::max(0, (v + 2) / 5));
+				return;
+			}
 			if (!volJob.running()) volJob.start(volumeTool + " get 2>/dev/null", sync);
 			volPending = true;
 			return;
@@ -1420,11 +1450,12 @@ namespace banana
 		}
 		int battery = -1;
 		bool charging = false;
-		if (DIR* d = opendir("/sys/class/power_supply"))
+		const std::string psDir = banana::powerSupplyDir();
+		if (DIR* d = opendir(psDir.c_str()))
 		{
 			while (dirent* e = readdir(d))
 			{
-				std::string b = std::string("/sys/class/power_supply/") + e->d_name;
+				std::string b = psDir + "/" + e->d_name;
 				if (readLine(b + "/type") == "Battery") battery = atoi(readLine(b + "/capacity").c_str());
 				else if (readLine(b + "/online") == "1") charging = true;	// (a charger: the rk817's gauge says Discharging)
 			}
@@ -1532,7 +1563,7 @@ namespace banana
 	void Settings::toRow(const std::string& key)
 	{
 		for (int i = 0; i < (int)items.size(); i++) if (items[i].key == key) sel = i;
-		top = std::max(groupStart(groupOf(sel)), sel - ROWS + 1);
+		top = std::max(groupStart(groupOf(sel)), sel - listRows() + 1);
 		armed = -1;
 	}
 
@@ -1629,6 +1660,15 @@ namespace banana
 			setConfValue("/data/bananads/bananads.conf", "firmware.language", v);
 			return;
 		}
+		if (it.kind == Item::BRIGHTNESS && oneScreen)
+		{
+			// the Flip: the level kept, flipd told (it alone sets the backlight, dimmed or asleep as it is). The folder made
+			// first: on a card BananaFront hadn't run on yet it wasn't there, and the level went nowhere (2026-12-18)
+			mkdir(bfData.c_str(), 0755);
+			std::ofstream(bfData + "/brightness") << std::max(5, std::min(100, atoi(v.c_str()) / 10)) << "\n";
+			poke(sysd());
+			return;
+		}
 		if (it.kind == Item::BRIGHTNESS)
 		{
 			int pm = atoi(v.c_str()), i = it.key == "bottom" ? 1 : 0;
@@ -1651,10 +1691,18 @@ namespace banana
 		}
 		// a system's own value set back to Same as all: its line taken out (the launchers then read the general one)
 		if (!it.inherit.empty() && v.empty()) { dropConfValue(it.file, it.key); return; }
+		if (it.kind == Item::VOLUME && oneScreen)
+		{
+			// the Flip: BananaFront's level, for the next game (the menu plays no sound there); its folder made first, as
+			// Brightness's
+			mkdir(bfData.c_str(), 0755);
+			std::ofstream(bfData + "/volume") << std::max(0, std::min(100, atoi(v.c_str()))) << "\n";
+			return;
+		}
 		if (it.kind == Item::VOLUME)
 		{
 			if (system((volumeTool + " set " + std::to_string(atoi(v.c_str())) + " 2>/dev/null").c_str()) != 0) {}
-			poke("bananad");	// it keeps the level across reboots
+			poke(sysd());	// it keeps the level across reboots
 			return;
 		}
 		if (it.file.find("superdrastic.conf") != std::string::npos) setConfValue(it.file, it.key, v, "=");
@@ -1690,9 +1738,9 @@ namespace banana
 			if (it.file.compare(0, 15, "/data/bananads/") == 0 && system("mkdir -p /data/bananads") != 0) {}	// before BananaDS's first run
 			setConfValue(it.file, it.key, v);
 		}
-		if (it.file == data + "/bananad.conf") poke("bananad");
-		if (it.key == "timezone") { setenv("TZ", v.c_str(), 1); tzset(); poke("bananad"); }	// bananad's logs too
-		if (it.key == "parental" || it.key == "parental_minutes") poke("bananad");	// (it counts the play time)
+		if (it.file == data + "/bananad.conf") poke(sysd());
+		if (it.key == "timezone") { setenv("TZ", v.c_str(), 1); tzset(); poke(sysd()); }	// bananad's logs too
+		if (it.key == "parental" || it.key == "parental_minutes") poke(sysd());	// (it counts the play time)
 		if (it.key == "wifi") spawn("/usr/libexec/banana/wifi", v == "on" ? "up" : "down");
 		if (it.key == "bluetooth")
 		{
@@ -1828,7 +1876,7 @@ namespace banana
 				devOn = false;
 				setConfValue(data + "/settings.conf", "developer", "off");
 				for (size_t i = 0; i < items.size(); i++) if (items[i].key == "about") sel = (int)i;
-				top = std::max(groupStart(groupOf(sel)), sel - ROWS + 1);
+				top = std::max(groupStart(groupOf(sel)), sel - listRows() + 1);
 				toast("Developer options hidden", "A seven times on System > About brings them back.", 0x6ad07a, 1, 4000);
 				return MOVED;
 			}
@@ -1849,7 +1897,7 @@ namespace banana
 				armed = -1;
 				const char* req = getenv("BANANA_SLEEP_REQUEST");	// (the test's stand-in for /run/banana/sleep-now)
 				std::ofstream(req ? req : "/run/banana/sleep-now") << "menu\n";
-				poke("bananad");
+				poke(sysd());
 				mOpen = false;
 				return CLOSED;
 			}
@@ -1919,9 +1967,20 @@ namespace banana
 							if (at != x.values.end() && at - x.values.begin() != x.at) { x.at = (int)(at - x.values.begin()); save(x); }
 						}
 				rnds::accentTextMode = rnds::accentTextModeOf(settingDefault("accent_text"));
-				setVariant(getConfValue(data + "/settings.conf", "theme", "dark"));
+				setVariant(themeSetting());
 				toast("Theme options reset", "The accent, its text, the game pictures and motion as they first were.", 0x6ad07a, 1, 4000);
 				return THEME;
+			}
+			if (it.key == "poweroff" && oneScreen)
+			{
+				// the Flip: flipd shuts down (the game saved, this menu's animation waited for), as for the power button
+				// held; init's SIGUSR2 is the stock firmware's there, which gave the animation no time (2026-12-23)
+				armed = -1;
+				const char* req = getenv("BANANA_POWEROFF_REQUEST");	// (the test's stand-in)
+				std::ofstream(req ? req : "/run/banana/poweroff-now") << "menu\n";
+				poke(sysd());
+				mOpen = false;
+				return CLOSED;
 			}
 			return it.key == "reboot" ? REBOOT : POWEROFF;
 		}
@@ -1969,8 +2028,8 @@ namespace banana
 			for (auto& x : items) if (x.key == "accent") load(x);	// "From the theme", or the colours again
 			return THEME;
 		}
-		if (it.key == "accent") { setVariant(getConfValue(data + "/settings.conf", "theme", "dark")); return THEME; }	// (saved above)
-		if (it.key == "accent_text") { rnds::accentTextMode = rnds::accentTextModeOf(it.values[at]); setVariant(getConfValue(data + "/settings.conf", "theme", "dark")); return THEME; }
+		if (it.key == "accent") { setVariant(themeSetting()); return THEME; }	// (saved above)
+		if (it.key == "accent_text") { rnds::accentTextMode = rnds::accentTextModeOf(it.values[at]); setVariant(themeSetting()); return THEME; }
 		return CHANGED;
 	}
 
@@ -2014,7 +2073,7 @@ namespace banana
 			spawn("/usr/libexec/banana/ssh", rs["ssh"] == "on" ? "up" : "down");
 			spawn("/usr/libexec/banana/share", rs["share"] == "on" ? "up" : "down");
 			spawn("/usr/libexec/banana/sd2", "scan");
-			poke("bananad");
+			poke(sysd());
 		}
 
 		// the rows again: a reset emulator or theme changes which rows exist and what they show
@@ -2025,9 +2084,9 @@ namespace banana
 		sel = 0;
 		for (size_t i = 0; i < items.size(); i++) if (items[i].key == action) { sel = (int)i; break; }
 		int b = groupStart(groupOf(sel)), e = groupEnd(groupOf(sel));
-		top = std::max(b, std::min(b + oldOffset, std::max(b, e - ROWS)));
+		top = std::max(b, std::min(b + oldOffset, std::max(b, e - listRows())));
 		if (sel < top) top = sel;
-		if (sel >= top + ROWS) top = sel - ROWS + 1;
+		if (sel >= top + listRows()) top = sel - listRows() + 1;
 		armed = -1;
 
 		toast(emulator ? "Emulator settings reset" : "System settings reset",
@@ -2079,7 +2138,7 @@ namespace banana
 			sel = b + (sel - b + (k == Key::UP ? -1 : 1) + n) % n;
 			armed = -1;
 			if (sel < top) top = sel;
-			if (sel >= top + ROWS) top = sel - ROWS + 1;
+			if (sel >= top + listRows()) top = sel - listRows() + 1;
 			if (items[sel].kind == Item::INFO) refreshInfo();
 			return MOVED;
 		}
@@ -2087,12 +2146,12 @@ namespace banana
 		{
 			// a page of the group's list at a time (the rows in view), stopping at its first and last rows (the groups
 			// are B's grid; L/R went to the next group's list, one more thing the list didn't say)
-			int to = std::min(e - 1, std::max(b, sel + (k == Key::R ? ROWS : -ROWS)));
+			int to = std::min(e - 1, std::max(b, sel + (k == Key::R ? listRows() : -listRows())));
 			if (to == sel) return NONE;
 			sel = to;
 			armed = -1;
 			if (sel < top) top = sel;
-			if (sel >= top + ROWS) top = sel - ROWS + 1;
+			if (sel >= top + listRows()) top = sel - listRows() + 1;
 			if (items[sel].kind == Item::INFO) refreshInfo();
 			return MOVED;
 		}
@@ -2110,9 +2169,9 @@ namespace banana
 				int b = groupStart(groupOf(sel)), e = groupEnd(groupOf(sel));
 				auto back = returnTo.find(s->key);
 				if (back != returnTo.end())
-					top = std::max(b, std::min(back->second.second, std::max(b, e - ROWS)));
+					top = std::max(b, std::min(back->second.second, std::max(b, e - listRows())));
 				else
-					top = std::max(b, sel - ROWS + 1);
+					top = std::max(b, sel - listRows() + 1);
 				armed = -1;
 				return MOVED;
 			}
@@ -2167,9 +2226,136 @@ namespace banana
 		gameSystems = withGames;
 		addShelfRows();
 		addSystemRows();
+		boardRows();
 		groups.clear();
 		for (auto& it : items) if (std::find(groups.begin(), groups.end(), it.section) == groups.end()) groups.push_back(it.section);
 		if (sel >= (int)items.size()) sel = 0;
+	}
+
+	// The Miyoo Mini Flip's Settings (oneScreen): the handheld's own settings in six groups, nothing of the RG DS's (the
+	// DS, the second screen, RetroArch, Bluetooth, its hotkeys). "We will not support Nintendo DS on it... the settings
+	// must be more generic, to control the device itself" (the user, 2026-12-17). Games has a row for each system on the
+	// card, opening that system's page, so a lighter system added later (PlayStation, Super Nintendo) is a row there and
+	// no new group. Run after build() and setSystems(), which make the RG DS's rows again: it keeps what it kept before
+	void Settings::boardRows()
+	{
+		if (!oneScreen) return;
+		// the tiles, and their rows in order: a row's key, its group, and a label and a help of its own on the Flip
+		// (nullptr: as it is). The volume row has no key ("volume" here)
+		struct Row { const char* key; const char* section; const char* label; const char* help; };
+		static const Row ROWS_FLIP[] = {
+			{ "volume", "Look & sound", nullptr, "How loud the games are. In a game, the volume keys change it too." },
+			{ "top", "Look & sound", "Brightness", "How bright the screen is." },
+			{ "sounds", "Look & sound", nullptr, nullptr },
+			{ "theme_options", "Look & sound", nullptr, "The theme's colour and its motion." },
+			{ "clock", "Look & sound", nullptr, nullptr },
+			{ "date_format", "Look & sound", nullptr, nullptr },
+			{ "battery", "Look & sound", nullptr, nullptr },
+			{ "splash", "Look & sound", nullptr, nullptr },
+			{ "wifi", "Network", nullptr, nullptr },
+			{ "network", "Network", nullptr, nullptr },
+			{ "net_share", "Network", nullptr, nullptr },
+			{ "autosleep_minutes", "Sleep & power", nullptr, nullptr },
+			{ "lid_sleep", "Sleep & power", nullptr, nullptr },
+			{ "dim_minutes", "Sleep & power", nullptr, nullptr },
+			{ "poweroff_after_sleep_minutes", "Sleep & power", nullptr, nullptr },
+			{ "language", "System", nullptr, nullptr },
+			{ "timezone", "System", nullptr, nullptr },
+			{ "setup", "System", nullptr, nullptr },
+			{ "sys_parental", "System", nullptr, nullptr },
+			{ "reset_system", "System", nullptr, nullptr },	// (Reset options' other row is the emulators': Reset options itself goes)
+			{ "developer", "System", nullptr, nullptr },
+			{ "about", "About", nullptr, nullptr },
+			{ "credits", "About", nullptr, nullptr },
+		};
+		static const char* const TILES[] = { "Games", "Look & sound", "Network", "Sleep & power", "System", "About" };
+		// the rows of the pages those open, as they are; and on a system's page its picture and buttons (no Picture size:
+		// the Flip draws every game at exactly 3x until its scaler does more, so it would change nothing)
+		static const std::set<std::string> PAGE_ROWS = { "accent", "accent_text", "motion", "theme_reset", "share", "share_login",
+			"share_account", "ssh", "parental", "parental_pin", "parental_games", "parental_minutes", "recorder", "dev_hide",
+			"sleep", "reboot", "poweroff" };
+		static const char* const SYSTEM_ROWS[] = { "ra_border.", "ra_colour.", "ra_gb_palette.", "ra_swap_ab.", "ra_swap_xy." };
+		std::map<std::string, std::string> onCard;	// the systems on the card: id, name
+		for (auto& sy : shelfSystems) onCard[sy.first] = sy.second;
+		// (every system's page keeps its rows: the first run, from build(), is before the card's systems are known, and
+		// the pages aren't made again; a page is reached only from its row in Games)
+		std::set<std::string> systemPages;
+		for (const auto& sys : RA_SYSTEMS) systemPages.insert(sys.label);
+
+		const size_t nRows = sizeof ROWS_FLIP / sizeof ROWS_FLIP[0];
+		auto keyOf = [](const Item& it) { return it.kind == Item::VOLUME ? std::string("volume") : it.key; };
+		std::vector<Item> kept;
+		for (auto& it : items)
+		{
+			const std::string key = keyOf(it);
+			bool keep = false;
+			for (size_t i = 0; i < nRows && !keep; i++)
+				if (key == ROWS_FLIP[i].key)
+				{
+					const Row& f = ROWS_FLIP[i];
+					it.section = f.section;
+					if (f.label) it.label = f.label;
+					if (f.help) it.help = f.help;
+					keep = true;
+				}
+			if (!keep && key.rfind("ra_sys.", 0) == 0 && onCard.count(key.substr(7)))
+			{
+				const std::string id = key.substr(7);
+				it.section = "Games";
+				it.label = onCard[id];
+				it.icon = access((assets + "/icons/" + id + ".png").c_str(), F_OK) == 0 ? id : "gamepad";
+				it.help = "How this system's games look, and their buttons.";
+				keep = true;
+			}
+			if (!keep) keep = PAGE_ROWS.count(key) > 0;
+			if (!keep && systemPages.count(it.section))
+				for (const char* pre : SYSTEM_ROWS) keep = keep || key.rfind(pre, 0) == 0;
+			if (!keep) continue;
+			if (systemPages.count(it.section))
+			{
+				// one system's page, with no "all systems" rows on the Flip to follow: its own value only (and the
+				// RetroArch menu and F out of the swaps' help)
+				if (!it.inherit.empty() && it.names.size() > 1)
+				{
+					it.names.erase(it.names.begin());
+					it.values.erase(it.values.begin());
+					if (!it.hints.empty()) it.hints.erase(it.hints.begin());
+					it.inherit.clear();
+					// (the border is the Flip's look, under every game: on until it is turned off, as the launcher reads
+					// it; shown as Off when unset, the first try on the device had none, 2026-12-18)
+					if (key.rfind("ra_border.", 0) == 0) it.def = "on";
+					load(it);
+				}
+				if (key.rfind("ra_swap_ab.", 0) == 0) it.help = "On: A and B swap places in this system's games, for hands used to the other layout.";
+				if (key.rfind("ra_swap_xy.", 0) == 0) it.help = "On: X and Y swap places in this system's games, for hands used to the other layout.";
+			}
+			kept.push_back(it);
+		}
+		// the order: the tiles' rows by the table (Games' systems by name), then every page's rows as they came
+		std::vector<std::pair<int, size_t>> order;
+		for (size_t i = 0; i < kept.size(); i++)
+		{
+			const Item& it = kept[i];
+			int r = it.section == "Games" ? 0 : 100000;
+			for (size_t j = 0; j < nRows; j++)
+				if (keyOf(it) == ROWS_FLIP[j].key)
+					for (int t = 0; t < 6; t++) if (it.section == TILES[t]) r = t * 1000 + (int)j;
+			order.push_back({ r, i });
+		}
+		std::stable_sort(order.begin(), order.end(), [&](const std::pair<int, size_t>& a, const std::pair<int, size_t>& b)
+		{
+			if (a.first != b.first) return a.first < b.first;
+			if (a.first == 0) return kept[a.second].label < kept[b.second].label;
+			return false;
+		});
+		std::vector<Item> sorted;
+		for (auto& o : order) sorted.push_back(kept[o.second]);
+		items.swap(sorted);
+		groupIcon["Games"] = "gamepad";
+		groupIcon["About"] = "handheld";
+		groups.clear();
+		for (auto& it : items) if (std::find(groups.begin(), groups.end(), it.section) == groups.end()) groups.push_back(it.section);
+		if (sel >= (int)items.size()) { sel = 0; top = 0; }
 	}
 	void Settings::addSystemRows()
 	{
@@ -2843,12 +3029,12 @@ namespace banana
 	void Settings::face(const std::string& key, const std::string& label, float x, float w)
 	{
 		SPal p = pal(light);
-		box("face", false, x, 422, w, 40);
+		box("face", false, x, faceY, w, 40);
 		float kw = 12 + text(key, true, 16, 0, 0, p.ink, false, 0, true);
-		box("kbd", false, x + 15, 430.5f, kw, 23);
+		box("kbd", false, x + 15, faceY + 8.5f, kw, 23);
 		// (a Glass theme's chip is the text's colour: its letter the screen's)
-		text(key, true, 16, x + 21, 432.5f, glassLook.blur > 0 ? (light ? Color::hex(0xffffff) : Color::hex(0x1e1e24)) : p.kbdInk);
-		textFit(label, true, 19, x + 15 + kw + 8, 431, w - (15 + kw + 8) - 18, p.ink, true);
+		text(key, true, 16, x + 21, faceY + 10.5f, glassLook.blur > 0 ? (light ? Color::hex(0xffffff) : Color::hex(0x1e1e24)) : p.kbdInk);
+		textFit(label, true, 19, x + 15 + kw + 8, faceY + 9, w - (15 + kw + 8) - 18, p.ink, true);
 	}
 
 	// where each chip goes: the left ones from 18 on, 8 apart; the right ones from 622 back
@@ -2973,6 +3159,12 @@ namespace banana
 		else if (!body.empty()) text(fit(body, false, 18, 540), false, 18, 78, 38, lightText);
 	}
 
+	void Settings::volumeChanged()
+	{
+		if (!oneScreen) return;
+		for (Item& it : items) if (it.kind == Item::VOLUME) load(it);
+	}
+
 	void Settings::level(const std::string& label, int percent)
 	{
 		// ROCKNIXDS's volume indicator (SuperDrastic's ui.c render_volume), in the same place: a pill at the top of the
@@ -2984,9 +3176,15 @@ namespace banana
 		static const char* const SUN[12] = { ".....##.....", ".#...##...#.", "..#......#..", "....####....", "...######...", "##.######.##",
 			"##.######.##", "...######...", "....####....", "..#......#..", ".#...##...#.", ".....##....." };
 		percent = std::min(100, std::max(0, percent));
+		// (the Flip: one size wherever it shows, as its pages draw, at 1: it was a sixth bigger over the home screen,
+		// drawn at 752 / 640, than over Settings)
+		struct Keep { float& v; float old; ~Keep() { v = old; } } keep{ s, s };
+		if (oneScreen) s = 1;
 		bool sun = label == "Brightness";
 		const Color light = Color::hex(0xf1ede2), bar = Color::hex(0xffe68a), off = Color::hex(0x3a3540), red = Color::hex(0xff8a96);
-		const float w = 310, h = 42, x0 = (640 - w) / 2, y0 = 4, x1 = x0 + w, cy = y0 + h / 2;
+		// (the Flip: centred on its 752 px. Placed on the RG DS's 640, it was centred on the home screen, drawn at
+		// 752 / 640, but 45 px left of the middle over Settings, whose pages draw at 1, the user saw)
+		const float w = 310, h = 42, x0 = ((oneScreen ? 752 : 640) - w) / 2, y0 = 4, x1 = x0 + w, cy = y0 + h / 2;
 		box("osd", false, x0, y0, w, h);
 		if (glassLook.blur > 0)
 		{
@@ -3156,6 +3354,216 @@ namespace banana
 		be->endScreen();
 	}
 
+	// ---- one screen (the Miyoo Mini Flip, 752 x 560): the groups, and a group's rows with the card beside them ------
+	// research/miyoo-mini-flip's mockups 9 and 10 (layout A, the user's choice): what the RG DS's top screen says about
+	// the selected row goes in a card on the left, eight rows on the right, the B / A chips in the 80 px strip under
+	// them as the menu's. Drawn in the panel's own pixels (s 1): the Flip's 560 rows are 1.17 of the 480 the other
+	// pages are drawn for, and these are laid out for them; text 16 px and up ("the screen is small", 2026-12-17)
+	namespace
+	{
+		struct ScaleAs
+		{
+			float& s;
+			float old;
+			ScaleAs(float& v, float to) : s(v), old(v) { s = to; }
+			~ScaleAs() { s = old; }
+		};
+	}
+
+	static const float FLIP_W = 752, FLIP_STRIP = 480;
+
+	void Settings::renderFlipGroups()
+	{
+		ScaleAs one(s, 1);
+		SPal p = pal(light);
+		be->beginScreen(0);
+		scr = 1;
+		box("screen", false, 0, 0, FLIP_W, 560);
+		// (no "6 groups": the tiles are there to count. The screen is too small to say a thing twice, the user)
+		text("Settings", true, 24, 24, 18, p.ink);
+		advance();
+		aGroup = -1;
+		for (int g = 0; g < (int)groups.size() && g < 6; g++) box("slot", false, 24 + (g % 3) * 240, 64 + (g / 3) * 204, 224, 192);
+		box("pick", true, 24 + aCol * 240, 64 + aRow * 204, 224, 192);
+		for (int g = 0; g < (int)groups.size() && g < 6; g++)
+		{
+			bool on = std::fabs(g % 3 - aCol) < 0.5f && std::fabs(g / 3 - aRow) < 0.5f;
+			float x = 24 + (g % 3) * 240, y = 64 + (g / 3) * 204, cx = x + 112;
+			// the icon 64 px (twice its 32 px box: a whole scale, so the pixel art stays sharp) and the icon, name and hint
+			// spaced down the 192 px tile with room between them. At three times (96 px from y + 26) the taller icons (the
+			// moon, the gear, the picture, the phone) ran 18 px into the name under them, on the device (the user)
+			iconCentred(groupIcon[items[groupStart(g)].section], cx, y + 26, 2);
+			auto centred = [&](const std::string& t, bool med, float size, float top, float w, const Color& c)
+			{
+				float tw = text(t, med, size, 0, 0, c, false, 0, true);
+				if (tw <= w) text(t, med, size, cx - tw / 2, top, c);
+				else textFit(t, med, size, cx - w / 2, top, w, c, on);
+			};
+			centred(groups[g], true, 22, y + 106, 204, on ? p.onPick : p.ink);
+			std::string hint = groupHint(g);
+			if (text(hint, false, 16, 0, 0, p.muted, false, 0, true) > 204) hint = groupHint(g, 1);
+			// (not the group's own name again: its tiles said "About / about" and "Network / wi-fi, network")
+			{
+				std::string gl = groups[g], kept, part;
+				for (auto& c : gl) c = (char)std::tolower((unsigned char)c);
+				std::stringstream ss(hint);
+				while (std::getline(ss, part, ','))
+				{
+					while (!part.empty() && part[0] == ' ') part.erase(0, 1);
+					std::string pl = part;
+					for (auto& c : pl) c = (char)std::tolower((unsigned char)c);
+					if (pl != gl && !part.empty()) kept += (kept.empty() ? "" : ", ") + part;
+				}
+				hint = kept;
+			}
+			if (!hint.empty()) centred(hint, false, 16, y + 142, 204, on ? p.onPickAccent : p.muted);
+		}
+		be->fill(0, FLIP_STRIP, FLIP_W, 80, p.blackish);
+		be->fill(0, FLIP_STRIP, FLIP_W, 2, p.edge);
+		faceY = FLIP_STRIP + 20;
+		float aw = faceWidth("A", "Open"), bw = faceWidth("B", "Close");
+		face("A", "Open", 728 - aw, aw);
+		face("B", "Close", 728 - aw - 8 - bw, bw);
+		if (powerGroup() >= 0)
+		{
+			float yw = faceWidth("Y", "Power");
+			face("Y", "Power", 24, yw);
+		}
+		faceY = 422;
+		be->endScreen();
+	}
+
+	void Settings::renderFlipList()
+	{
+		ScaleAs one(s, 1);
+		SPal p = pal(light);
+		const Item& cur = items[sel];
+		const int gb = groupStart(groupOf(sel)), ge = groupEnd(groupOf(sel)), rows = listRows();
+		be->beginScreen(0);
+		scr = 1;
+		box("screen", false, 0, 0, FLIP_W, 560);
+
+		// The screen is too small to say a thing twice, and its rows are what's read (the user, 2026-12-18): the rows
+		// across the whole width in large text, no count of them, and no card beside them (it had the row's picture,
+		// group, name, value and two texts, then one text: what a row does is the RG DS's top screen's, not here).
+		// Five rows in view, 74 px tall, the label 30 px and the value 27: with eight 46 px rows and 21 px text the
+		// options were still too small to read on the Flip's 3.5" screen (the user, on the device)
+		const float PITCH = 82, ROW_H = 74;
+		// the head: the page's name, the one above it muted
+		{
+			std::vector<std::string> path = sectionPath(cur.section);
+			for (auto& t : path) t = lang::active() ? lang::tr(t) : t;
+			rawText = true;
+			float ow = textFit(path.back(), true, 28, 24, 14, 728 - 24 - 24 - 190, p.ink, false);
+			if (path.size() > 1) textFit(path[path.size() - 2], true, 21, 24 + ow + 14, 21, 180, p.muted, false);
+			rawText = false;
+		}
+
+		// the rows, eased as the bottom screen's are
+		advance();
+		be->pushClip(0, 58, FLIP_W, rows * PITCH);
+		int r0 = std::max(gb, (int)std::floor(aTop)), r1 = std::min(ge, (int)std::ceil(aTop) + rows);
+		for (int i = r0; i < r1; i++) box("slot", false, 24, 60 + (i - aTop) * PITCH, 696, ROW_H);
+		box("pick", true, 24, 60 + (aPick - aTop) * PITCH, 696, ROW_H);
+		for (int i = r0; i < r1; i++)
+		{
+			const Item& it = items[i];
+			bool on = std::fabs(i - aPick) < 0.5f;
+			float y = 60 + (i - aTop) * PITCH;
+			bool nameValue = false;
+			std::string v = rowValue(i, nameValue);
+			const bool arrows = !v.empty() && !(it.kind == Item::ACTION || it.kind == Item::PAGE || it.kind == Item::INFO) && it.key != "language";
+			const float vmax = 320, vright = arrows ? 684 : 704;
+			float vw;
+			{ AsNamed named(*this, nameValue); vw = v.empty() ? 0 : std::min(vmax, text(v, true, 27, 0, 0, p.ink, false, 0, true)); }
+			float vleft = vright - vw - (arrows ? 20 : 0);
+			textFit(it.label, true, 30, 42, y + 20, (v.empty() ? 704 : vleft - 18) - 42, on ? p.onPick : p.ink, on);
+			if (v.empty()) continue;
+			Color vc = on ? (armed == i ? p.onPickAccent : p.onPick) : p.muted;
+			{ AsNamed named(*this, nameValue); textFit(v, true, 27, vright - vw, y + 23, vw, vc, on); }
+			if (!arrows) continue;
+			arrow(true, 694, y + 30, vc);
+			arrow(false, vright - vw - 16, y + 30, vc);
+		}
+		be->popClip();
+		// the scroll, when the group has more rows than are in view
+		if (ge - gb > rows)
+		{
+			const float h = rows * PITCH - (PITCH - ROW_H), n = (float)(ge - gb);
+			be->fill(731, 60, 5, h, p.edge);
+			be->fill(731, 60 + h * (aTop - gb) / n, 5, std::max(12.0f, h * rows / n), p.muted);
+		}
+
+		be->fill(0, FLIP_STRIP, FLIP_W, 80, p.blackish);
+		be->fill(0, FLIP_STRIP, FLIP_W, 2, p.edge);
+		faceY = FLIP_STRIP + 20;
+		std::string act = cur.kind == Item::ACTION ? (armed == sel ? "Confirm" : cur.label) : cur.kind == Item::INFO ? "" : cur.key == "scrape" ? (scraping() ? "" : "Start") : cur.key == "hs_sync" ? (syncing() ? "Stop" : "Start") : cur.key == "hs_server" ? (hsStep == 3 && hsKind == "romm" ? "Open" : hsStep ? "" : homeServer().empty() ? "Set up" : "Pair again") : cur.kind == Item::PAGE ? "Open" : "Change";
+		float right = 728;
+		if (!act.empty())
+		{
+			float aw = faceWidth("A", act, 340);
+			face("A", act, right - aw, aw);
+			right -= aw + 8;
+		}
+		float bw = faceWidth("B", "Back");
+		face("B", "Back", right - bw, bw);
+		faceY = 422;
+		be->endScreen();
+	}
+
+	std::string Settings::rowValue(int i, bool& nameValue)
+	{
+		const Item& it = items[i];
+		std::string v;
+		nameValue = false;
+		if (it.kind == Item::CHOICE || it.kind == Item::BRIGHTNESS || it.kind == Item::VOLUME) v = it.names[it.at];
+		else if (it.kind == Item::ACTION) v = armed == i ? "Press A again" : "";
+		else if (it.kind == Item::INFO && !it.mirror.empty())	// (a hotkeys page's L2 to R3: its Buttons row's job now)
+		{
+			if (const Item* b = itemByKey(it.mirror); b && b->at < (int)b->names.size()) v = b->names[b->at];
+		}
+		else if (it.kind == Item::INFO) v = it.key == "hk" && !it.names.empty() ? it.names[0] : "";	// (Hotkeys: what it does)
+		// a page's row: Network the network it is on; Update the packages waiting on the card; the others nothing
+		else if (it.kind == Item::PAGE && it.key == "art_systems")	// how many systems get artworks
+		{
+			int on = 0, all = 0;
+			for (const Item& s : items) if (s.section == "Artwork systems") { all++; if (s.at == 0) on++; }
+			v = on == all ? "All" : std::to_string(on) + " of " + std::to_string(all);
+		}
+		else if (it.kind == Item::PAGE && it.key == "nds_emus")	// the DS emulator in use
+		{
+			const Item* e = itemByKey("nds_emulator");
+			if (e && e->at < (int)e->names.size()) v = e->names[e->at];
+		}
+		else if (it.kind == Item::PAGE && (it.key == "nds_emu_sd" || it.key == "nds_emu_bds"))	// the one in use
+		{
+			const Item* e = itemByKey("nds_emulator");
+			bool bds = e && e->at < (int)e->values.size() && e->values[e->at] == "bananads";
+			if (bds == (it.key == "nds_emu_bds")) v = "In use";
+		}
+		else if (it.kind == Item::PAGE && it.key == "network") { AsNamed named(*this, wstat.connected); v = wstat.connected ? fit(wstat.ssid, true, 19, 300) : (wifiOn() ? "Choose" : ""); nameValue = wstat.connected; }
+		else if (it.kind == Item::PAGE && it.key == "bt_devices") v = btRow();
+		else if (it.kind == Item::PAGE && (it.key == "update" || it.key == "sys_updates")) v = updatesWaiting(updatesDir, runDir, version);	// (and on its page's row)
+		else if (it.kind == Item::PAGE && it.key == "share_account") v = fit(shareUser(), true, 19, 300);
+		else if (it.kind == Item::PAGE && it.key == "igdb_account") v = account("igdb_client_id").empty() || account("igdb_client_secret").empty() ? "Not set" : "Set";
+		else if (it.kind == Item::PAGE && it.key == "ds_name") { v = dsName().empty() ? "Not set" : dsName(); nameValue = v != "Not set"; }
+		else if (it.kind == Item::PAGE && it.key == "ra_account") { AsNamed named(*this, !account("ra_user").empty()); v = account("ra_user").empty() ? "Not set" : fit(account("ra_user"), true, 19, 300); nameValue = !account("ra_user").empty(); }
+		else if (it.kind == Item::PAGE && it.key == "scrape") v = scrapeShort();
+		else if (it.kind == Item::PAGE && it.key == "sys_boxart") v = artShort();
+		else if (it.kind == Item::PAGE && it.key == "homesync" && !hsStep && !homeServer().empty() && !hsSettleShort().empty()) v = hsSettleShort();	// (saves to settle: said a level up too)
+		else if (it.kind == Item::PAGE && (it.key == "homesync" || it.key == "hs_server")) v = hsStep ? "Pairing" : homeServer().empty() ? "Not paired" : fit(homeServer(), true, 19, 300);
+		else if (it.kind == Item::PAGE && it.key == "hs_saves") v = hsSettleShort();
+		else if (it.kind == Item::PAGE && it.key == "hs_name") { homeServer(); v = nameJob.running() ? "Renaming" : fit(hsPairedName, true, 19, 300); }
+		else if (it.kind == Item::PAGE && it.key == "hs_sync") v = syncShort();
+		else if (it.kind == Item::PAGE && it.key == "hs_slot") v = slotShown == "autosave" ? "Autosave" : fit(slotShown, true, 19, 300);
+		else if (it.kind == Item::PAGE && it.key == "hs_get") v = getWaiting > 0 ? std::to_string(getWaiting) + " waiting" : "";
+		else if (const Subpage* s = it.kind == Item::PAGE ? subpageFrom(it.key) : nullptr; s && !s->summary.empty())	// one of its rows' value
+		{
+			if (const Item* r = itemByKey(s->summary); r && r->kind == Item::CHOICE && r->at < (int)r->names.size()) v = r->names[r->at];
+		}
+		return v;
+	}
+
 	// a row's help, as the top panel shows it (some are made from the state: the address, the share's login...)
 	std::string Settings::helpOf(int i)
 	{
@@ -3271,6 +3679,43 @@ namespace banana
 		return "";
 	}
 
+	// a game page row's name
+	std::string Settings::pgLabel(int r) const
+	{
+		if (r >= PG_RA && r - PG_RA < (int)pgRa.size()) return pgRa[r - PG_RA].label;
+		return r == PG_EMU || r == PG_GBA ? "Emulator" : r == PG_SHADER ? "Shader" : r == PG_3D ? "Threaded 3D" : r == PG_RES ? "3D resolution" : r == PG_MIC ? "Microphone" : r == PG_TIMING ? "Timing" : r == PG_CPU ? "DS CPU speed"
+			: r == PG_NAME ? "Name" : r == PG_SORT ? "Sort title" : r == PG_DELETE ? "Delete game..." : r == PG_SYNC ? "Save sync" : r == PG_ACH ? "Achievements" : r == PG_GUIDE ? "Guide"
+			: r == PG_ART_TOP ? (oneScreen ? "Box art" : "Box art, top screen") : r == PG_ART_BOTTOM ? "Box art, bottom screen" : oneScreen ? "Find box art" : "Box art";
+	}
+
+	int Settings::textsCheck(const std::function<void(const std::string&)>& log)
+	{
+		if (!mOpen) open();
+		int n = 0;
+		// (a game page open: its rows, X on a game)
+		for (int r : pgRows) { log("texts game > " + pgLabel(r)); n++; }
+		std::vector<std::string> todo, seen;
+		for (int g = 0; g < (int)groups.size(); g++) { log("texts group " + groups[g] + ": " + groupHint(g)); todo.push_back(groups[g]); n++; }
+		while (!todo.empty())
+		{
+			const std::string sec = todo.front();
+			todo.erase(todo.begin());
+			if (std::find(seen.begin(), seen.end(), sec) != seen.end()) continue;
+			seen.push_back(sec);
+			for (const Item& it : items)
+			{
+				if (it.section != sec) continue;
+				std::string ch;
+				for (const auto& c : it.names) ch += (ch.empty() ? "" : " | ") + c;
+				log("texts row " + sec + " > " + it.label + (ch.empty() ? "" : ": " + ch));
+				n++;
+				if (it.kind == Item::PAGE)
+					if (const Subpage* s = subpageFrom(it.key)) todo.push_back(s->section);
+			}
+		}
+		return n;
+	}
+
 	int Settings::helpCheck(const std::function<void(const std::string&)>& log)
 	{
 		if (!mOpen) open();
@@ -3352,7 +3797,8 @@ namespace banana
 		if (page == BSHARE) { renderBshare(); return; }
 		if (page == SERVERS) { renderServers(); return; }
 		if (page == HOMESRV) { renderHome(); return; }
-		if (inGroups) { renderGroups(); return; }
+		if (inGroups) { if (oneScreen) renderFlipGroups(); else renderGroups(); return; }
+		if (oneScreen) { renderFlipList(); return; }
 		SPal p = pal(light);
 		const Item& cur = items[sel];
 		int gb = groupStart(groupOf(sel)), ge = groupEnd(groupOf(sel));
@@ -3406,7 +3852,7 @@ namespace banana
 		box("bubble", false, 18, 14, 604, 54);
 		// the count only when the group has more rows than the five in view (it is the only sign of the others)
 		float titleW = 564;
-		if (ge - gb > ROWS)
+		if (ge - gb > listRows())
 		{
 			char count[32];
 			snprintf(count, sizeof count, "%02d / %02d", sel - gb + 1, ge - gb);
@@ -3436,7 +3882,7 @@ namespace banana
 		// scrolling in slides from under the header or the buttons
 		advance();
 		be->pushClip(0, X(76), X(640), X(ROWS * 64 + 4));
-		int r0 = std::max(gb, (int)std::floor(aTop)), r1 = std::min(ge, (int)std::ceil(aTop) + ROWS);
+		int r0 = std::max(gb, (int)std::floor(aTop)), r1 = std::min(ge, (int)std::ceil(aTop) + listRows());
 		for (int i = r0; i < r1; i++) box("slot", false, 18, 82 + (i - aTop) * 64, 604, 56);
 		box("pick", true, 18, 82 + (aPick - aTop) * 64, 604, 56);
 		for (int i = r0; i < r1; i++)
@@ -3444,53 +3890,8 @@ namespace banana
 			const Item& it = items[i];
 			bool on = std::fabs(i - aPick) < 0.5f;
 			float y = 82 + (i - aTop) * 64;
-			std::string v;
 			bool nameValue = false;	// (the value is a network's or the DS's name: as it is)
-			if (it.kind == Item::CHOICE || it.kind == Item::BRIGHTNESS || it.kind == Item::VOLUME) v = it.names[it.at];
-			else if (it.kind == Item::ACTION) v = armed == i ? "Press A again" : "";
-			else if (it.kind == Item::INFO && !it.mirror.empty())	// (a hotkeys page's L2 to R3: its Buttons row's job now)
-			{
-				if (const Item* b = itemByKey(it.mirror); b && b->at < (int)b->names.size()) v = b->names[b->at];
-			}
-			else if (it.kind == Item::INFO) v = it.key == "hk" && !it.names.empty() ? it.names[0] : "";	// (Hotkeys: what it does)
-			// a page's row: Network the network it is on; Update the packages waiting on the card; the others nothing
-			else if (it.kind == Item::PAGE && it.key == "art_systems")	// how many systems get artworks
-			{
-				int on = 0, all = 0;
-				for (const Item& s : items) if (s.section == "Artwork systems") { all++; if (s.at == 0) on++; }
-				v = on == all ? "All" : std::to_string(on) + " of " + std::to_string(all);
-			}
-			else if (it.kind == Item::PAGE && it.key == "nds_emus")	// the DS emulator in use
-			{
-				const Item* e = itemByKey("nds_emulator");
-				if (e && e->at < (int)e->names.size()) v = e->names[e->at];
-			}
-			else if (it.kind == Item::PAGE && (it.key == "nds_emu_sd" || it.key == "nds_emu_bds"))	// the one in use
-			{
-				const Item* e = itemByKey("nds_emulator");
-				bool bds = e && e->at < (int)e->values.size() && e->values[e->at] == "bananads";
-				if (bds == (it.key == "nds_emu_bds")) v = "In use";
-			}
-			else if (it.kind == Item::PAGE && it.key == "network") { AsNamed named(*this, wstat.connected); v = wstat.connected ? fit(wstat.ssid, true, 19, 300) : (wifiOn() ? "Choose" : ""); nameValue = wstat.connected; }
-			else if (it.kind == Item::PAGE && it.key == "bt_devices") v = btRow();
-			else if (it.kind == Item::PAGE && (it.key == "update" || it.key == "sys_updates")) v = updatesWaiting(updatesDir, runDir, version);	// (and on its page's row)
-			else if (it.kind == Item::PAGE && it.key == "share_account") v = fit(shareUser(), true, 19, 300);
-			else if (it.kind == Item::PAGE && it.key == "igdb_account") v = account("igdb_client_id").empty() || account("igdb_client_secret").empty() ? "Not set" : "Set";
-			else if (it.kind == Item::PAGE && it.key == "ds_name") { v = dsName().empty() ? "Not set" : dsName(); nameValue = v != "Not set"; }
-			else if (it.kind == Item::PAGE && it.key == "ra_account") { AsNamed named(*this, !account("ra_user").empty()); v = account("ra_user").empty() ? "Not set" : fit(account("ra_user"), true, 19, 300); nameValue = !account("ra_user").empty(); }
-			else if (it.kind == Item::PAGE && it.key == "scrape") v = scrapeShort();
-			else if (it.kind == Item::PAGE && it.key == "sys_boxart") v = artShort();
-			else if (it.kind == Item::PAGE && it.key == "homesync" && !hsStep && !homeServer().empty() && !hsSettleShort().empty()) v = hsSettleShort();	// (saves to settle: said a level up too)
-			else if (it.kind == Item::PAGE && (it.key == "homesync" || it.key == "hs_server")) v = hsStep ? "Pairing" : homeServer().empty() ? "Not paired" : fit(homeServer(), true, 19, 300);
-			else if (it.kind == Item::PAGE && it.key == "hs_saves") v = hsSettleShort();
-			else if (it.kind == Item::PAGE && it.key == "hs_name") { homeServer(); v = nameJob.running() ? "Renaming" : fit(hsPairedName, true, 19, 300); }
-			else if (it.kind == Item::PAGE && it.key == "hs_sync") v = syncShort();
-			else if (it.kind == Item::PAGE && it.key == "hs_slot") v = slotShown == "autosave" ? "Autosave" : fit(slotShown, true, 19, 300);
-			else if (it.kind == Item::PAGE && it.key == "hs_get") v = getWaiting > 0 ? std::to_string(getWaiting) + " waiting" : "";
-			else if (const Subpage* s = it.kind == Item::PAGE ? subpageFrom(it.key) : nullptr; s && !s->summary.empty())	// one of its rows' value
-			{
-				if (const Item* r = itemByKey(s->summary); r && r->kind == Item::CHOICE && r->at < (int)r->names.size()) v = r->names[r->at];
-			}
+			std::string v = rowValue(i, nameValue);
 			// a theme with "switches": a switch or a slider in place of the value and its arrows (left and right as before)
 			if (rnds::themeFiles.switches)
 			{
@@ -7350,7 +7751,10 @@ namespace banana
 			auto name = [](const std::string& v) { for (int i = 1; i < 5; i++) if (v == GAME_ART_VALUES[i]) return std::string(GAME_ART_NAMES[i]); return std::string(GAME_ART_NAMES[1]); };
 			auto of = [&](bool bottom) { std::string v = bp.systemChoice(sys, bottom); return name(v.empty() ? bp.allChoice(bottom) : v); };
 			pgArtTopOf = of(false); pgArtBottomOf = of(true);
-			pgRows.push_back(PG_ART_TOP); pgRows.push_back(PG_ART_BOTTOM);
+			// (one screen, the Flip: one cover, the top screen's, which its menu shows; "top" and "bottom" rows there spoke
+			// of a screen it hasn't got, the user, 2026-12-21)
+			pgRows.push_back(PG_ART_TOP);
+			if (!oneScreen) pgRows.push_back(PG_ART_BOTTOM);
 		}
 		if (!key.empty() && !path.empty()) pgRows.push_back(PG_ART);	// (after the screens' rows: "find it by name")
 		// (Save sync: only paired with RomM, for a game in a system folder of the card's; Romhost's own rules decide there)
@@ -7645,15 +8049,13 @@ namespace banana
 		const int n = (int)pgRows.size();
 		const PgRow row = n ? pgRows[std::min(pgRow, n - 1)] : PG_NAME;
 		const std::string nameValue = gameName.empty() ? "As scraped" : gameName, sortValue = gameSort.empty() ? "By its name" : gameSort;
-		auto label = [&](PgRow r) -> std::string { if (r >= PG_RA && r - PG_RA < (int)pgRa.size()) return pgRa[r - PG_RA].label; return r == PG_EMU || r == PG_GBA ? "Emulator" : r == PG_SHADER ? "Shader" : r == PG_3D ? "Threaded 3D" : r == PG_RES ? "3D resolution" : r == PG_MIC ? "Microphone" : r == PG_TIMING ? "Timing" : r == PG_CPU ? "DS CPU speed"
-			: r == PG_NAME ? "Name" : r == PG_SORT ? "Sort title" : r == PG_DELETE ? "Delete game..." : r == PG_SYNC ? "Save sync" : r == PG_ACH ? "Achievements" : r == PG_GUIDE ? "Guide"
-			: r == PG_ART_TOP ? "Box art, top screen" : r == PG_ART_BOTTOM ? "Box art, bottom screen" : "Box art"; };
+		auto label = [&](PgRow r) { return pgLabel(r); };
 		auto artValue = [&](int at, const std::string& of) { return at ? lang::tr(GAME_ART_NAMES[at]) : lang::tr("System") + ": " + lang::tr(of); };
 		auto value = [&](PgRow r) -> std::string { if (r >= PG_RA && r - PG_RA < (int)pgRa.size()) return pgRa[r - PG_RA].names[pgRa[r - PG_RA].at]; return r == PG_GBA ? gbaValue : r == PG_EMU ? emuValue : r == PG_SHADER ? shValue : r == PG_3D ? v3d : r == PG_RES ? vres : r == PG_MIC ? vmic : r == PG_TIMING ? vtiming : r == PG_CPU ? vcpu
 			: r == PG_NAME ? nameValue : r == PG_SORT ? sortValue : r == PG_SYNC ? std::string(pgLocal ? "Off: saves stay here" : "On") : r == PG_ACH ? pgAchValue : r == PG_GUIDE ? pgGuide.substr(pgGuide.rfind('/') + 1)
 			: r == PG_ART_TOP ? artValue(pgArtTop, pgArtTopOf) : r == PG_ART_BOTTOM ? artValue(pgArtBottom, pgArtBottomOf)
 			: r == PG_DELETE ? std::string(pgDelArmed ? (pgDelAll ? "A again: the game, saves and art" : "A again: the game (saves kept)") : pgDelAll ? "With its saves, states and art" : "Keep its saves and art")
-			: std::string(pgArtDone ? "Fetched" : "Find it by name"); };
+			: std::string(pgArtDone ? "Fetched" : oneScreen ? "By name" : "Find it by name"); };
 
 		beginScreen(0);
 		box("screen", false, 0, 0, 640, 480);
@@ -8175,7 +8577,8 @@ namespace banana
 		page = SETUP;
 		slides.clear();
 		for (auto& it : items) if (it.key == "language") { slides.push_back(SL_LANG); langAt = it.at; }
-		for (Slide sl : { SL_WIFI, SL_TZ, SL_NAME, SL_RA, SL_ART, SL_DONE }) slides.push_back(sl);
+		// (the DS's name: not on the Miyoo Mini Flip, which plays no DS games; the user, 2026-12-18)
+		for (Slide sl : { SL_WIFI, SL_TZ, SL_NAME, SL_RA, SL_ART, SL_DONE }) if (!(sl == SL_NAME && oneScreen)) slides.push_back(sl);
 		wskipped.assign(slides.size(), false);
 		tLink = tNet = tTime = -1;
 		testing = testAfterJoin = autoTested = raAuto = false;
@@ -8688,7 +9091,9 @@ namespace banana
 	void Settings::renderCard(const std::string& l1, const std::string& l2, float y, float size)
 	{
 		SPal p = pal(light);
-		beginScreen(0);
+		// (one screen: Settings' bottom part is the screen shown, its top part a picture nobody sees: the card drawn
+		// there left "Welcome to" off the Flip's first boot, 2026-12-23)
+		beginScreen(oneScreen ? 1 : 0);
 		be->fill(0, 0, X(640), X(480), Color::hex(0x000000));
 		float w = text(l1, true, size, 0, 0, p.ink, false, 0, true);
 		text(l1, true, size, std::round(320 - w / 2), y, Color::hex(0xf1ede2));
@@ -8698,6 +9103,7 @@ namespace banana
 			text(l2, false, 20, std::round(320 - w2 / 2), y + size * 1.6f, Color::hex(0xa39d8e));
 		}
 		be->endScreen();
+		if (oneScreen) return;
 		beginScreen(1);
 		be->fill(0, 0, X(640), X(480), Color::hex(0x000000));
 		be->endScreen();

@@ -10,6 +10,10 @@ namespace banana
 {
 	enum class Key { NONE, LEFT, RIGHT, UP, DOWN, A, B, X, Y, L, R, START, SELECT, MENU, OTHER };	// (OTHER: back, L3, R3 - the menu's no use; the game panel's by code)
 
+	// an evdev key code as the menu's button: the RG DS's map, or the Miyoo Mini Flip's (flip; Input::open picks it by
+	// the board)
+	Key mapKeyFor(int code, bool flip);
+
 	struct InputEvent
 	{
 		enum Type { PRESS, RELEASE, TOUCH_DOWN, TOUCH_MOVE, TOUCH_UP } type;

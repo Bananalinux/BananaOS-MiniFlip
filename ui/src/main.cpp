@@ -14,6 +14,10 @@
 
 #include "../rnds/RndsUI.h"
 #include "input.h"
+#include "board.h"
+#ifdef __GLIBC__
+#include <malloc.h>
+#endif
 #include <linux/input.h>
 #include "kms.h"
 #include "library.h"
@@ -135,7 +139,39 @@ struct Decoded { std::string key; std::shared_future<DecodedPic> pic; size_t byt
 static std::mutex decodedLock;
 static std::list<Decoded> decoded;		// the newest first
 static size_t decodedBytes = 0;
-static const size_t DECODED_BUDGET = 12u << 20;	// a dozen covers or so (a 500x450 one is 0.9 MB)
+// a dozen covers or so (a 500x450 one is 0.9 MB); four on a small-memory handheld (banana::smallMemory: the Flip)
+static size_t decodedBudget() { return banana::smallMemory() ? 4u << 20 : 12u << 20; }
+
+// The CJK font for the language names in English (7 MB, read whole: rnds::Font keeps the file in memory). A small-memory
+// handheld (the Flip: banana::smallMemory) reads it when Settings opens, where the Language list is, and lets it go when
+// a game starts: read at boot, it was the largest part of the menu's 26 MB at the home screen (2026-12-21)
+static std::string cjkPath;			// set when it is read on demand
+static float cjkScale = 1;
+static std::atomic<int> cjkState{ 0 };	// 0 not read, 1 being read or read
+static void cjkLoad()
+{
+	int was = 0;
+	if (cjkPath.empty() || !cjkState.compare_exchange_strong(was, 1)) return;
+	std::thread([] { auto f = rnds::Font::load(cjkPath); if (f && cjkState == 1) rnds::setFallbackFont(f, 12, cjkScale); }).detach();
+}
+static void cjkRelease()
+{
+	if (!cjkPath.empty() && cjkState.exchange(0) == 1) rnds::setFallbackFont(nullptr, 12, cjkScale);
+}
+// ...and when a game's title on the card wants it (Chinese, Japanese, Korean: U+2E80 and up, 3-byte UTF-8 from E2 BA),
+// else those titles showed boxes until Settings was opened once
+static bool cjkTitles = false;
+static void noteCjkTitles(const banana::Library& lib)
+{
+	cjkTitles = false;
+	for (int i = 0; i < lib.shelfCount() && !cjkTitles; i++)
+		for (const auto& g : lib.shelf(i).games)
+		{
+			const auto* t = (const unsigned char*)g.title.c_str();
+			for (; *t && !cjkTitles; t++) cjkTitles = *t >= 0xe3 || (*t == 0xe2 && t[1] >= 0xba);
+			if (cjkTitles) break;
+		}
+}
 
 // (a game is starting: the memory is the game's)
 static void forgetDecoded()
@@ -177,7 +213,7 @@ static rnds::Bitmap stbDecode(const std::string& path)
 		std::lock_guard<std::mutex> l(decodedLock);
 		auto it = std::find_if(decoded.begin(), decoded.end(), same);
 		if (it != decoded.end()) { it->bytes = b->px.size(); decodedBytes += it->bytes; }
-		while (decodedBytes > DECODED_BUDGET && decoded.size() > 1) { decodedBytes -= decoded.back().bytes; decoded.pop_back(); }
+		while (decodedBytes > decodedBudget() && decoded.size() > 1) { decodedBytes -= decoded.back().bytes; decoded.pop_back(); }
 	}
 	return *pic.get();
 }
@@ -1500,6 +1536,13 @@ static int runHeadless(const Options& o, Host& lib, const std::string& variant, 
 			lib.testPower.charging = ch == "charging";
 			if (low.check(lib.power(), shutdownPercent(o.data), now)) logf("battery %d%%: notice %s", lib.testPower.percent, low.showing(now) ? low.title.c_str() : "hidden");
 		}
+		else if (op == "powerstate")
+		{
+			// what the battery's files say (BANANA_POWER_SUPPLY: the Flip's, written by flipd)
+			lib.powerChanged();
+			Library::Power pw = lib.power();
+			logf("powerstate: percent=%d charging=%d", pw.percent, pw.charging ? 1 : 0);
+		}
 		else if (op == "looking") { cs >> looking; ui.update(now); ui.render(); logf("looking %d", looking); }
 		else if (op == "press")
 		{
@@ -1628,13 +1671,15 @@ static int runHeadless(const Options& o, Host& lib, const std::string& variant, 
 			// arrival <name> <ms>: the first boot's arrival at that time (from the boot animation's last frame);
 			// arrivalbench: every frame of it 16.7 ms apart, the drawing timed (run it on a handheld for its CPU)
 			static Arrival ar;
-			static bool loaded = false;
+			static bool loaded = false, one = false;
 			if (!loaded)
 			{
 				Splash sp;
 				if (!sp.load(o.splash, o.banana + "/banana-48.png", variant, o.w, o.h) || !ar.load(o.splash, o.w, o.h)) { logf("no splash assets in %s", o.splash.c_str()); return 1; }
-				sp.draw(be.canvas(0), be.canvas(1), Splash::INTRO_END, true);
-				ar.setStart(be.pixels(0), be.pixels(1));
+				sp.draw(be.canvas(0), be.canvas(1), sp.introEnd(), true);
+				one = sp.oneScreen();
+				if (one) { float cx, cy, by; sp.oneScreenSpot(cx, cy, by); ar.setStartOne(be.pixels(0), cx, cy, by); }
+				else ar.setStart(be.pixels(0), be.pixels(1));
 				settings.renderCard("Welcome to", "", 174, 26);
 				ar.setCaption(be.pixels(0));
 				ar.onCue = [](const std::string& c) { logf("arrival cue %s", c.c_str()); };
@@ -1644,9 +1689,10 @@ static int runHeadless(const Options& o, Host& lib, const std::string& variant, 
 			{
 				std::string name; double t = 0;
 				cs >> name >> t;
-				ar.draw(be.canvas(0), be.canvas(1), t);
+				if (one) ar.drawOne(be.canvas(0), t);
+				else ar.draw(be.canvas(0), be.canvas(1), t);
 				if (!save(0, o.headless + name + "-top.png") || !save(1, o.headless + name + "-bot.png")) return 1;
-				logf("arrival %s at %.0f ms", name.c_str(), t);
+				logf("arrival %s at %.0f ms%s", name.c_str(), t, one ? " (one screen)" : "");
 			}
 			else
 			{
@@ -1661,7 +1707,8 @@ static int runHeadless(const Options& o, Host& lib, const std::string& variant, 
 					while (ph < 4 && t >= ends[ph]) ph++;
 					if (ar.still(t)) continue;
 					double t0 = nowMs();
-					ar.draw(be.canvas(0), be.canvas(1), t);
+					if (one) ar.drawOne(be.canvas(0), t);
+					else ar.draw(be.canvas(0), be.canvas(1), t);
 					double d = nowMs() - t0;
 					sum[ph] += d; worst[ph] = std::max(worst[ph], d); cnt[ph]++;
 					if (d > 12) over++;
@@ -1672,6 +1719,7 @@ static int runHeadless(const Options& o, Host& lib, const std::string& variant, 
 			}
 		}
 		// helpcheck: every Settings row's help (and a game page's) laid out as the top panel would: fits or OVERFLOW
+		else if (op == "texts") { int n = settings.textsCheck([&](const std::string& l) { logf("%s", l.c_str()); }); logf("texts: %d", n); }
 		else if (op == "helpcheck") { int n = settings.helpCheck([&](const std::string& l) { logf("%s", l.c_str()); }); logf("helpcheck: %d texts", n); }
 		// helpof <key>: that Settings row's help as it is worded now, in the language loaded (a line put together from
 		// what the card holds, which helpcheck's layout doesn't read)
@@ -2450,7 +2498,10 @@ static void playArrival(Display& disp, SoftBackend& be, const Options& o, Input&
 {
 	Arrival a;
 	if (!a.load(o.splash, be.width(), be.height())) { logf("arrival: no pictures in %s", o.splash.c_str()); return; }
-	a.setStart(be.pixels(0), be.pixels(1));
+	// (one screen: the drawn console's screen is where the camera dives in, 2026-12-23)
+	const bool one = gSplash.oneScreen();
+	if (one) { float cx, cy, by; gSplash.oneScreenSpot(cx, cy, by); a.setStartOne(be.pixels(0), cx, cy, by); }
+	else a.setStart(be.pixels(0), be.pixels(1));
 	sv.renderCard("Welcome to", "", 174, 26);
 	a.setCaption(be.pixels(0));
 	a.onCue = [&sound](const std::string& c) { sound.playBase(c == "burst" ? "ready" : "fav"); };
@@ -2491,7 +2542,8 @@ static void playArrival(Display& disp, SoftBackend& be, const Options& o, Input&
 		if (a.still(t)) { usleep(4000); last = -1; continue; }
 		frameTick();	// (the CPU's clock up while it moves, as for the menu's animations)
 		double d0 = nowMs();
-		a.draw(be.canvas(0), be.canvas(1), t);
+		if (one) a.drawOne(be.canvas(0), t);
+		else a.draw(be.canvas(0), be.canvas(1), t);
 		double dd = nowMs() - d0;
 		showFrame(disp, be, -1);
 		double now = nowMs();
@@ -2577,7 +2629,7 @@ static void playOutro(Display& disp, SoftBackend& be, const Options& o, const st
 		sp.drawOutro(be.canvas(0), be.canvas(1), t);
 		be.invalidate();
 		showFrame(disp, be, -1);
-		if (t >= Splash::OUTRO_END) break;
+		if (t >= sp.outroEnd()) break;
 	}
 }
 
@@ -2599,6 +2651,7 @@ static void irisFromGame(Display& disp, SoftBackend& be, Menu& ui)
 struct ClockBoost
 {
 	const char* dir = "/sys/devices/system/cpu/cpufreq/policy0";
+	const bool flip = banana::detectBoard() == "mmflip";
 	bool on = false;
 	double lastFrame = 0;
 	std::string low;
@@ -2608,7 +2661,10 @@ struct ClockBoost
 	{
 		lastFrame = now;
 		if (on) return;
-		if (read("scaling_governor") != "schedutil") return;	// a game's profile, or no cpufreq: leave it
+		// (a game's profile, or no cpufreq: left alone. The Miyoo Mini Flip's stock kernel has no schedutil: its menu runs
+		// on ondemand, which also only ramps up once the frames are under way)
+		const std::string gov = read("scaling_governor");
+		if (gov != "schedutil" && !(gov == "ondemand" && flip)) return;
 		low = read("scaling_min_freq");
 		std::string high = read("scaling_max_freq");
 		if (low.empty() || high.empty()) return;
@@ -2760,6 +2816,18 @@ struct FrameStats
 
 int main(int argc, char** argv)
 {
+#ifdef __GLIBC__
+	// a small-memory handheld (the Flip): one malloc arena, not one a thread (the picture worker's blocks freed by the main
+	// thread stayed in its arena), and a fixed threshold for blocks of their own (glibc raises it to the size of a big
+	// block freed, the CJK font's 7 MB, and every texture after went into the shared heap and fragmented it). On the Flip
+	// the menu settled ~10 MB above the PC's growth while scrolling (2026-12-21). Not yet measured on the device
+	if (banana::smallMemory())
+	{
+		mallopt(M_ARENA_MAX, 1);
+		mallopt(M_MMAP_THRESHOLD, 128 * 1024);
+		mallopt(M_TRIM_THRESHOLD, 256 * 1024);
+	}
+#endif
 	Options o;
 	o.assets = envOr("BANANA_ASSETS", o.assets);
 	o.systems = envOr("BANANA_SYSTEMS", o.systems);
@@ -2800,11 +2868,23 @@ int main(int argc, char** argv)
 	rnds::setZipReader(readZip);	// the icon of a DS ROM kept in a .zip
 	// the card's settings.conf made whole (missing keys added, invalid values put back): first boot and after an update
 	normalizeSettings(o.data);
-	auto settings = readSettings(o.data);
+	// the settings with the theme this menu draws: --theme's (the theme being made, headless render); on the Miyoo Mini
+	// Flip its own (themes/flip.json, one 752 x 560 screen) in place of the built-in ones, which are laid out for the
+	// RG DS's two screens (a theme of the card's, picked in Settings, stays as picked). Every reading of the settings
+	// goes through it: a change of the accent colour read them again without it, and the Flip drew the RG DS's dark
+	// theme (its top screen alone) and ran out of memory (the device, 2026-12-18)
+	const bool flipBoard = banana::detectBoard() == "mmflip";
+	auto readOwn = [&]()
+	{
+		auto st = readSettings(o.data);
+		if (!o.theme.empty()) st["theme"] = "file:" + o.theme;
+		else if (flipBoard && st["theme"].compare(0, 5, "user:") != 0 && st["theme"].compare(0, 5, "file:") != 0) st["theme"] = "user:flip";
+		return st;
+	};
+	auto settings = readOwn();
 	// the home server's Auto sync and Sync before playing, read from the card at each game: a pairing turns Auto sync on
 	// without the settings above being read again
 	auto homesync = [&](const char* key) { return getConfValue(o.data + "/settings.conf", key, "off"); };
-	if (!o.theme.empty()) settings["theme"] = "file:" + o.theme;	// --theme: the theme being made (headless render)
 	// the menu's language (Settings > System > Language): every text laid out goes through its translations; the lines
 	// with none stay English and are listed in /run/banana/lang-missing.txt (for the translator's next round)
 	const std::string langDir = o.assets + "/../lang";
@@ -2823,9 +2903,11 @@ int main(int argc, char** argv)
 		if (f) rnds::setFallbackFont(f, 12, scale);
 		else logf("language: no CJK font in %s/fonts", o.assets.c_str());
 	};
-	// banana/themes on the card, for themes of one's own: the image's README and examples to start from (once)
-	if (access((o.data + "/themes").c_str(), F_OK) != 0 && access("/usr/share/banana/themes", F_OK) == 0)
-		if (system(("mkdir -p '" + o.data + "/themes' && cp -r /usr/share/banana/themes/. '" + o.data + "/themes/' 2>/dev/null").c_str()) != 0) {}	// (-r: a theme's folder of pictures too)
+	// banana/themes on the card, for themes of one's own: the image's README and examples to start from (once). Not the
+	// Miyoo Mini Flip's own theme (flip.json, its default): a card's theme wins over the image's of the same name, so a
+	// copy there kept the Flip on the theme of its first start through every update (the charging banana never showed)
+	if (const std::string img = banana::imageThemesDir(); access((o.data + "/themes").c_str(), F_OK) != 0 && access(img.c_str(), F_OK) == 0)
+		if (system(("mkdir -p '" + o.data + "/themes' && cp -r '" + img + "'/. '" + o.data + "/themes/' 2>/dev/null; rm -f '" + o.data + "/themes/flip.json'").c_str()) != 0) {}	// (-r: a theme's folder of pictures too)
 	// the time zone, for the clock and every game started from here (a POSIX rule, see settings.cpp)
 	if (!settings["timezone"].empty()) { setenv("TZ", settings["timezone"].c_str(), 1); tzset(); }
 	// the palette (a user theme's colours and accent set on the way) and the accent, before anything is drawn: the
@@ -2928,6 +3010,7 @@ int main(int argc, char** argv)
 		double t0 = nowMs();
 		cjkFont(disp.height() / 480.0f);	// (here, off the boot animation's thread)
 		lib.scan();
+		noteCjkTitles(lib);
 		logf("library: %d shelves in %.0f ms", lib.systemCount(), nowMs() - t0);
 		// the menu always starts at the row's start: Recently played (the first tile; the first system before
 		// anything was played)
@@ -2954,6 +3037,7 @@ int main(int argc, char** argv)
 		{
 			if (auto f = rnds::Font::load(path)) rnds::setFallbackFont(f, 12, sc);
 		}
+		else if (banana::smallMemory()) { cjkPath = path; cjkScale = sc; }	// (read when Settings opens: cjkLoad)
 		else std::thread([path, sc] { if (auto f = rnds::Font::load(path)) rnds::setFallbackFont(f, 12, sc); }).detach();
 	}
 	Menu* ui = uiPtr.get();
@@ -2989,6 +3073,8 @@ int main(int argc, char** argv)
 	{
 		// the very first start (no step reached yet): the arrival after the boot animation; else the animation's last
 		// frame closed over by the iris. Then the setup fades in from black
+		// (one screen too since 2026-12-23: the Flip's first boot went to the setup through the iris alone, the user
+		// missed the arrival)
 		if (firstSetup && setupAt.empty() && gSplash.played()) playArrival(disp, be, o, input, sound, settingsView, sigPipe[0], [&] { boost.frame(nowMs()); });
 		else if (gSplash.played())
 		{
@@ -3141,7 +3227,7 @@ int main(int argc, char** argv)
 			break;
 		case Settings::CHANGED:
 		{
-			settings = readSettings(o.data);
+			settings = readOwn();
 			lib.motion = settings["motion"] != "off";
 			lib.dsCartIcons = settings["ds_cart_art"] == "icon";
 			lib.twelveHour = settings["clock"] == "12h";
@@ -3157,7 +3243,7 @@ int main(int argc, char** argv)
 		case Settings::THEME:
 		{
 			// the menu again in the other palette, on the system it was showing
-			settings = readSettings(o.data);
+			settings = readOwn();
 			rnds::accentTextMode = rnds::accentTextModeOf(settings["accent_text"]);
 			lib.motion = settings["motion"] != "off";	// (Reset theme options: these too)
 			lib.dsCartIcons = settings["ds_cart_art"] == "icon";
@@ -3199,7 +3285,7 @@ int main(int argc, char** argv)
 			sound.play("select");
 			break;
 		}
-		case Settings::SHELVES: settings = readSettings(o.data); lib.appsTile = settings["apps_tile"] != "off"; afterShelves(lib, *ui); roms.watch(lib.watchDirs()); break;
+		case Settings::SHELVES: settings = readOwn(); lib.appsTile = settings["apps_tile"] != "off"; afterShelves(lib, *ui); roms.watch(lib.watchDirs()); break;
 		case Settings::DELETED:
 		{
 			afterDelete(lib, *ui, settingsView.deletedFiles);
@@ -3703,6 +3789,11 @@ int main(int argc, char** argv)
 			std::lock_guard<std::mutex> l(worker.uiLock);
 			ui->trim();
 		}
+#ifdef __GLIBC__
+		// ...and what they held handed back to the system, not kept in the menu for its next cache: on the Flip the
+		// menu at 35 MB and a game's 8 MB ROM left too little, and the kernel killed the menu mid-game (2026-12-21)
+		if (banana::smallMemory()) { cjkRelease(); malloc_trim(0); }
+#endif
 		const char* FIFO = "/run/banana/retroarch.cmd";
 		// run-ps1 and run-pico8's fake-08 fallback end up in run-retroarch just the same, so they get the game panel
 		// (settings.conf retroarch_panel) and its touch tiles too; the official PICO-8, when it is on the card, takes
@@ -4371,6 +4462,7 @@ int main(int argc, char** argv)
 				roms.logged = false;
 				std::string id = lib.systemCount() ? lib.shelf(ui->systemIndex()).def.id : "";
 				lib.scan();
+				noteCjkTitles(lib);
 				int at = 0;
 				for (int i = 0; i < lib.systemCount(); i++) if (lib.shelf(i).def.id == id) at = i;
 				ui->dataChanged();
@@ -4400,6 +4492,7 @@ int main(int argc, char** argv)
 			{
 				int at = ui->systemIndex();
 				lib.scan();
+				noteCjkTitles(lib);
 				ui->dataChanged();
 				ui->setHome(std::min(at, std::max(0, lib.systemCount() - 1)));
 				roms.watch(lib.watchDirs());
@@ -4460,13 +4553,20 @@ int main(int argc, char** argv)
 			double t0 = nowMs();
 			bool flipped = disp.present(scr, dmg);
 			fstat.present(t0, nowMs() - t0, flipped);
+			// (a display with no flip events, the framebuffer's: present() returned at the vblank that shows the frame)
+			if (flipped && disp.pollFd() < 0) fstat.flipped(nowMs());
 			drawn = false;
 			// a frame that changed nothing on the panels flips nothing, so no flip event paces the next one: it waits a
 			// refresh instead (an animation that draws the same pixels, a picture still loading, ran this loop at
 			// 400-900 frames a second on one core)
 			if (!flipped) quietUntil = t0 + 1000.0 / 60;
 			else boost.frame(t0);	// moving: the clock stays up (frames that change nothing don't keep it)
-			continue;	// see whether the next frame is due before sleeping
+			// see whether the next frame is due before sleeping: with flip events (KMS) the flip is pending now, and the
+			// next pass reaches poll() to wait for it. The framebuffer's pan has returned at the vblank and leaves nothing
+			// pending, so it goes on to poll() at once (no wait: the next frame is due): back to drawing from here, an
+			// animation that never ends (a marquee on a picked row) drew and flipped for ever, and no button, signal or
+			// volume key was read again (the Flip "stuck", 2026-12-18; SIGTERM didn't end it either)
+			if (disp.pollFd() >= 0) continue;
 		}
 
 		int timeout;
@@ -4477,6 +4577,20 @@ int main(int argc, char** argv)
 		}
 		if (want && !drawn && !disp.flipPending())	// ...unless no flip is pending: then the end of the quiet refresh
 			timeout = std::max(1, (int)(quietUntil - nowMs() + 0.999));
+		{
+			std::lock_guard<std::mutex> l(worker.uiLock);
+			if (settingsView.isOpen() || cjkTitles) cjkLoad();	// (a small-memory handheld's CJK font: on the way to Language, or for titles)
+		}
+#ifdef __GLIBC__
+		// a small-memory handheld (the Flip): what the caches let go handed back once the menu is still. glibc kept it
+		// in the process (36 MB on the Flip after scrolling a thousand games, its caches well under that), and with
+		// ~2 MB free the Flip paged the menu's own code in and out (2026-12-21)
+		{
+			static bool trimmed = true;
+			if (want || drawn) trimmed = false;
+			else if (!trimmed && banana::smallMemory()) { malloc_trim(0); trimmed = true; }
+		}
+#endif
 		boost.idle(nowMs());
 		if (!want && !drawn)
 		{
@@ -4581,6 +4695,14 @@ int main(int argc, char** argv)
 							osdPercent = pct;
 							osdUntil = nowMs() + 1500;
 							if (what == "brightness") bottomIdle.adopt(pct, nowMs());	// bananad already wrote it
+							// the Flip: flipd changed BananaFront's level; the menu's sound is heard at it (its output reads the
+							// level at each sound: only the program that opened MI AO can set it) and Settings' row shows it
+							if (what == "volume" && banana::detectBoard() == "mmflip")
+							{
+								std::lock_guard<std::mutex> l(worker.uiLock);
+								settingsView.volumeChanged();
+								sound.play("scroll");
+							}
 							dirty = true;
 						}
 					}
@@ -4648,8 +4770,10 @@ int main(int argc, char** argv)
 		settingsView.closeServers();	// (banana-fetch's session first: its answers wake the loop through the worker's eventfd)
 	}
 	worker.finish();
-	// not straight after a game: a shutdown from it (the power button held) gives rcK's 6 s to its saves instead
-	if (shuttingDown && disp.isOpen() && settings["splash"] != "off" && nowMs() - gameEnded > 2000)
+	// not straight after a game: a shutdown from it (the power button held) gives rcK's 6 s to its saves instead. The
+	// Flip's flipd has already waited for the game's save before it ends the menu: there the animation plays (a held
+	// power button in a game went to black with none, 2026-12-27)
+	if (shuttingDown && disp.isOpen() && settings["splash"] != "off" && (flipBoard || nowMs() - gameEnded > 2000))
 	{
 		logf("shutdown animation");
 		playOutro(disp, be, o, variant, sound);

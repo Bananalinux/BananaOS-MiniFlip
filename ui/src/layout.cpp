@@ -1,4 +1,5 @@
 #include "layout.h"
+#include "board.h"
 #include "library.h"
 #include "pool.h"
 #include <algorithm>
@@ -231,14 +232,23 @@ namespace banana
 		float dragFrom = 0;				// where it stood then, in lines
 
 		// textures
-		struct TextTex { rnds::TexPtr tex; int padX = 0, padY = 0; float w = 0; uint64_t used = 0; };
+		struct TextTex { rnds::TexPtr tex; int padX = 0, padY = 0; float w = 0; uint64_t used = 0; size_t bytes = 0; };
 		std::map<std::string, TextTex> texts;
 		struct ShapeTex { rnds::TexPtr tex; uint64_t used = 0; size_t bytes = 0; };
 		std::map<std::string, ShapeTex> shapes;
 		// a box's parameters as they are (bytes) -> its key in shapes (made with printf: the key is worked out once
 		// for parameters seen before)
 		std::unordered_map<std::string, std::string> shapeKeys, textKeys;	// (texts: the same for its lines)
-		size_t shapeBytes = 0;
+		size_t shapeBytes = 0, textBytes = 0, imageBytes = 0;
+		// the caches' bytes, in screens' worth (W x H at s, 4 bytes a pixel): texts and pictures had only a count (800
+		// and 160), shapes 32 screens. A small-memory handheld (smallMemory: the Flip) keeps a few: its thousand titles
+		// at 800 kept 40 MB, the Flip ran out of memory and froze while scrolling (2026-12-21). Its tiles grow as they
+		// slide to the middle (flip.json's scale by pos): every frame of a slide makes boxes and carts at new sizes, which
+		// fill these to their budgets, so the budgets are what a slide costs there
+		size_t budgetOf(double screens) const { return (size_t)(screens * W * s * H * s * 4); }
+		size_t textBudget() const { return budgetOf(banana::smallMemory() ? 1 : 16); }
+		size_t imageBudget() const { return budgetOf(banana::smallMemory() ? 2 : 64); }
+		size_t shapeBudget() const { return budgetOf(banana::smallMemory() ? 2 : 32); }
 		uint64_t useTick = 0;	// the caches' clock: the least recently drawn go first when one is full
 		// a full cache dropped its least recently used quarter, not everything: a theme animating a size made new
 		// boxes and texts every frame, and when the cache filled, every one on the screens (full-screen gradients too)
@@ -256,9 +266,9 @@ namespace banana
 			}
 		}
 		static size_t cacheBytes(const ShapeTex& t) { return t.bytes; }
-		static size_t cacheBytes(const TextTex&) { return 0; }
+		static size_t cacheBytes(const TextTex& t) { return t.bytes; }
 		struct ImgTex { rnds::TexPtr tex; float ox = 0, oy = 0, w = 0, h = 0; uint64_t used = 0; };	// placed in the box (device px)
-		static size_t cacheBytes(const ImgTex&) { return 0; }
+		static size_t cacheBytes(const ImgTex& t) { return t.tex ? (size_t)t.tex->w * t.tex->h * 4 : 0; }
 		std::map<std::string, ImgTex> images;	// by key (src, fit, size ...)
 		std::map<std::string, std::string> latest;	// src -> its last key made (drawn scaled while another size is made)
 		struct Job { std::string key, src, fit, crop; int w, h; float radius; };
@@ -426,6 +436,15 @@ namespace banana
 				for (auto& e : f->obj) if (e.second->isStr()) fontFiles[e.first] = file(e.second->s);
 			if (fontFiles.count("regular")) defaultFont = "regular";
 			defaultFont = doc->str("font", defaultFont);
+			// "canvas": the screens' size in layout px, when not 640 x 480. A one-screen handheld's theme lays out on a
+			// canvas its panel draws at a whole scale: the Miyoo Mini Flip's 752 x 560 is 376 x 280 at exactly 2x, where
+			// the 640 x 480 default would be 1.17x and blur Pixelify Sans and the pixel art (research/miyoo-mini-flip)
+			if (const JVal* c = doc->get("canvas"))
+			{
+				const float h = (float)c->num("h", H), w = (float)c->num("w", W);
+				if (h >= 100 && h <= 2000 && w >= 100 && w <= 4000) { s = s * H / h; H = h; W = w; }
+				else err("canvas: w and h must be 100 to 4000 and 100 to 2000");
+			}
 			if (const JVal* c = doc->get("components")) for (auto& e : c->obj) components[e.first] = e.second;
 			if (const JVal* vv = doc->get("vars"))
 				for (auto& e : vv->obj)
@@ -871,8 +890,11 @@ namespace banana
 				TextTex tt;
 				if (!tb.bmp.empty()) tt.tex = m->be->upload(tb.bmp, true);
 				tt.padX = tb.padX; tt.padY = tb.padY; tt.w = l.width;
-				if (texts.size() > 800) evictOldest(texts, 600);
+				tt.bytes = (size_t)tb.bmp.w * tb.bmp.h * (tb.bmp.alpha ? 1 : 4);
+				if (texts.size() > 800) evictOldest(texts, 600, &textBytes);
+				while (!texts.empty() && textBytes + tt.bytes > textBudget()) evictOldest(texts, texts.size() * 3 / 4, &textBytes);
 				it = texts.emplace(key, tt).first;
+				textBytes += tt.bytes;
 			}
 			it->second.used = ++useTick;
 			const TextTex& tt = it->second;
@@ -1044,7 +1066,7 @@ namespace banana
 			// keeps ~90 MB at the Plus' size, a gradient and a glow for each system; with less, moving along it made
 			// them again all the time). Dropped when a game starts (trim)
 			ShapeTex st{ t, ++useTick, (size_t)b.w * b.h * (b.alpha ? 1 : 4) };
-			const size_t budget = (size_t)(32.0 * W * s * H * s * 4);
+			const size_t budget = shapeBudget();
 			if (shapes.size() >= 400 || shapeBytes + st.bytes > budget) evictOldest(shapes, shapes.size() * 3 / 4, &shapeBytes);
 			while (!shapes.empty() && shapeBytes + st.bytes > budget) evictOldest(shapes, shapes.size() - 1, &shapeBytes);
 			shapes[key] = st;
@@ -1731,14 +1753,18 @@ namespace banana
 				if (cut != std::string::npos) src = dn.first.substr(0, cut);
 				pendingSrc.erase(src);
 				if (!dn.second.tex) continue;
+				auto had = images.find(dn.first);
+				if (had != images.end()) imageBytes -= std::min(imageBytes, cacheBytes(had->second));
 				ImgTex& im = images[dn.first] = dn.second;
 				im.used = ++useTick;
+				imageBytes += cacheBytes(im);
 				latest[src] = dn.first;
 			}
 			done.clear();
 			// the least recently drawn go, not the first made: scrolling through games (their boxes, logos and the
 			// bounce's sizes) dropped the wallpaper, made first, and the screens went plain white or black meanwhile
-			if (images.size() > 160) evictOldest(images, 120);
+			if (images.size() > 160) evictOldest(images, 120, &imageBytes);
+			while (images.size() > 1 && imageBytes > imageBudget()) evictOldest(images, images.size() * 3 / 4, &imageBytes);
 		}
 	};
 
@@ -1760,7 +1786,7 @@ namespace banana
 	// "timeLeft" puts it elsewhere, as Plaza's does, beside its clock)
 	void LayoutMenu::timeLeftAt(float& x, float& y, float& room) const
 	{
-		x = 320; y = 18; room = 640;
+		x = d->W / 2; y = 18; room = d->W;
 		const JVal* t = d->doc ? d->doc->get("timeLeft") : nullptr;
 		if (t) { x = (float)t->num("x", x); y = (float)t->num("y", y); }
 	}
@@ -1798,13 +1824,18 @@ namespace banana
 		d->shapeKeys.clear();
 		d->textKeys.clear();
 		d->texts.clear();
+		d->textBytes = 0;
 		d->glints.clear();
+		// the pictures too on a small-memory handheld (the Flip): the menu stayed at 35 MB beside the game, whose ROM
+		// and core wanted the rest, and the kernel killed the menu for memory (2026-12-21). Read again on the way back
+		if (banana::smallMemory()) { d->images.clear(); d->imageBytes = 0; }
 	}
 
 	void LayoutMenu::dataChanged()
 	{
 		d->rebuild();
 		d->texts.clear();
+		d->textBytes = 0;
 	}
 
 	namespace
