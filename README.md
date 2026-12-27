@@ -1,3 +1,7 @@
+> [!NOTE]
+> **This is the Miyoo Mini Flip version.** BananaOS for the Flip (GBA, from the microSD card on the stock firmware): 
+> [docs/MINI-FLIP.md](docs/MINI-FLIP.md). The rest of this page is about the RG DS version, [BananaLinux](https://github.com/Bananalinux/BananaLinux).
+
 <p align="center">
   <img src="docs/img/readme/banner.png" width="100%" alt="BananaOS on an RG DS Plus, showing play statistics above the system library">
 </p>

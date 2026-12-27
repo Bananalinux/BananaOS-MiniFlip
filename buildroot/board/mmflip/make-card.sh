@@ -4,7 +4,7 @@
 # (.tmp_update/runtime.sh) with the system in .banana; the user's files (banana/, saves/, Roms/) are the card's own and
 # never in the zip, so unpacking it over a card in use updates the system alone.
 #   make-card.sh <out dir>
-# The programs, built beforehand (PHASE3.md has how), named by the environment:
+# The programs, built beforehand (research/miyoo-mini-flip/PHASE3.md has how), named by the environment:
 #   BANANA_UI      banana-ui, the Flip build (make FBDEV=1 ALSA=0)
 #   BANANAFRONT    bananafront, the Flip build (make flip)
 #   FLIPD          flipd, built for ARMv7
