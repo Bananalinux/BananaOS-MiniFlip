@@ -13,6 +13,8 @@
 /ui/tests/gamecomp-test
 /ui/tests/lang-test
 /ui/tests/input-test
+/ui/tests/sound-miao-test
+/ui/tests/fake-miao/
 /ui/tests/boxart-pick-test
 /ui/tests/gbarun-test
 /ui/tests/lang-raw-test
@@ -28,6 +30,7 @@
 /ui/tests/paths-test
 /system/bananad/bananad
 /system/bananad/banana-panel-tune
+/system/flipd/flipd
 *.o
 /banana-*.bundle
 
