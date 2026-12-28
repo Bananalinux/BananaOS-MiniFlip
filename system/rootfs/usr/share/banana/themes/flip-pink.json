@@ -1,0 +1,20 @@
+{
+  // Pink: the Flip's menu (flip.json's layout) in the colours of the pink Flip's shell. Settings > Look & sound > Theme.
+  "name": "Pink",
+  "author": "BananaOS",
+  "base": "dark",
+  "layout": "flip.json",
+  // its own accent (the picked game's frame, the first hint): Theme options' Accent colour says "From the theme"
+  "accent": "#f2a7bf",
+  "colors": { "screenBg": "#2e1f26", "ink": "#f7e7ed", "muted": "#b9939f" },
+  "vars": {
+    "bg": "#2e1f26",
+    "card": "#3a2830",
+    "line": "#5a3f4a",
+    "cart": "#4a3440",
+    "cartEdge": "#6a4c58",
+    "ink": "#f7e7ed",
+    "soft": "#b9939f",
+    "strip": "#24181e"
+  }
+}

@@ -1,0 +1,20 @@
+{
+  // Indigo: the Flip's menu (flip.json's layout) in the colours of a purple from the GBA's years. Settings > Look & sound > Theme.
+  "name": "Indigo",
+  "author": "BananaOS",
+  "base": "dark",
+  "layout": "flip.json",
+  // its own accent (the picked game's frame, the first hint): Theme options' Accent colour says "From the theme"
+  "accent": "#a59bff",
+  "colors": { "screenBg": "#221d4a", "ink": "#ece9ff", "muted": "#9d97c8" },
+  "vars": {
+    "bg": "#221d4a",
+    "card": "#2b2560",
+    "line": "#443d80",
+    "cart": "#352e72",
+    "cartEdge": "#4c449a",
+    "ink": "#ece9ff",
+    "soft": "#9d97c8",
+    "strip": "#19153a"
+  }
+}

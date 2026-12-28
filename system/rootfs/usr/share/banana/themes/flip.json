@@ -3,8 +3,9 @@
   // The canvas is 376 x 280 so the panel draws it at exactly 2x (Pixelify Sans and the pixel art stay sharp). The
   // bottom 40 units (80 px) are the strip: the button hints here, a banana border under a game. The 360 x 240 above it
   // from x 8 is where a GBA game appears at 3x, so starting a game grows the cart's picture into that box.
-  // Only the "top" screen is drawn: the Flip has one.
-  "name": "Flip",
+  // Only the "top" screen is drawn: the Flip has one. Its colour themes (flip-gray.json ...) are this layout in
+  // colours of their own ("layout": "flip.json"): every colour here is a var, so they change only "vars".
+  "name": "Banana",
   "author": "BananaOS",
   "base": "dark",
   // (no accent of its own: the one Settings > Theme options picks, yellow, #f0b429, unless another is picked)
@@ -21,7 +22,12 @@
     "ink": "#f1ede2",
     "soft": "#8e8a80",
     "hi": "=accent",
-    "strip": "#0f0e13"
+    "strip": "#0f0e13",
+    "hintEdge": "#d9d4c7",
+    "tagEdge": "#55525c",
+    "slot": "#2a2830",
+    "noPic": "#26252c",
+    "batteryFull": "#ffffff"
   },
 
   // the shelf runs across: left and right move one game, up and down five; L and R change shelf (the collections
@@ -51,7 +57,7 @@
       "children": [
         { "type": "text", "right": 76, "y": 9, "w": 44, "align": "right", "text": "{clock}", "font": "pixel-medium", "size": 10, "color": "=ink" },
         { "type": "image", "src": "flip/banana.png", "fit": "pixel", "right": 44, "y": 7, "w": 14, "h": 14,
-          "tint": "=charging ? '#7ae07a' : battery < 0 || battery > 66 ? '#ffffff' : battery > 33 ? '#e8c77a' : '#a0703c'", "visible": "=battery >= 0" },
+          "tint": "=charging ? '#7ae07a' : battery < 0 || battery > 66 ? batteryFull : battery > 33 ? '#e8c77a' : '#a0703c'", "visible": "=battery >= 0" },
         { "type": "text", "right": 14, "y": 9, "w": 30, "align": "right", "text": "=battery < 0 ? '' : battery + '%'",
           "font": "pixel-medium", "size": 10, "color": "=ink" }
       ]
@@ -71,7 +77,7 @@
     // a button: its key in a cream chip, what it does beside it, in an outlined pill (the first one in yellow)
     "hint": {
       "type": "group", "layout": "row", "gap": 4, "align": "center", "h": 24, "padding": 3.5, "radius": 4,
-      "border": 1, "borderColor": "=i == 0 ? hi : '#d9d4c7'",
+      "border": 1, "borderColor": "=i == 0 ? hi : hintEdge",
       "children": [
         { "type": "group", "layout": "row", "padding": 2, "h": 15, "radius": 2, "fill": "=ink",
           "children": [ { "type": "text", "y": -1, "text": "{item.key}", "font": "pixel-medium", "size": 9, "color": "=bg" } ] },
@@ -89,15 +95,15 @@
         { "type": "rect", "w": 72, "h": 54, "radius": 4, "fill": "=cart", "border": 1, "borderColor": "=cartEdge" },
         { "type": "list", "source": "range", "count": 12, "direction": "row", "x": 15, "y": 3, "w": 42, "h": 3,
           "itemW": 2, "gap": 1.5, "scrollMode": "none",
-          "item": { "type": "rect", "w": 2, "h": 3, "fill": "#2a2830" } },
+          "item": { "type": "rect", "w": 2, "h": 3, "fill": "=slot" } },
         { "type": "image", "src": "{item.art}", "fallback": "{item.icon}", "fit": "cover", "x": 5, "y": 9, "w": 62, "h": 40,
-          "radius": 2, "placeholder": "#26252c" }
+          "radius": 2, "placeholder": "=noPic" }
       ]
     },
     // a tag on the card: a pill, yellow for the first
     "tag": {
       "type": "group", "layout": "row", "padding": 3, "h": 14, "radius": 2, "border": 1,
-      "borderColor": "=first ? hi : '#55525c'", "fill": "=first ? hi : 'transparent'",
+      "borderColor": "=first ? hi : tagEdge", "fill": "=first ? hi : 'transparent'",
       "children": [ { "type": "text", "y": -0.5, "text": "{label}", "font": "pixel-medium", "size": 8.5, "color": "=first ? bg : ink" } ]
     },
     // a number and its name under it (the card's stats)
@@ -190,7 +196,7 @@
           // (from the selected cart's window: the cart at 1.42x around 188, 94)
           "x": "=lerp(144, 8, easeInOut(launch.progress))", "y": "=lerp(68.5, 0, easeInOut(launch.progress))",
           "w": "=lerp(88, 360, easeInOut(launch.progress))", "h": "=lerp(57, 240, easeInOut(launch.progress))",
-          "radius": "=2 * (1 - launch.progress)", "placeholder": "#26252c" }
+          "radius": "=2 * (1 - launch.progress)", "placeholder": "=noPic" }
       ]
     }
   }

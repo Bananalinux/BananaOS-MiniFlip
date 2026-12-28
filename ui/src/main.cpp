@@ -2904,10 +2904,11 @@ int main(int argc, char** argv)
 		else logf("language: no CJK font in %s/fonts", o.assets.c_str());
 	};
 	// banana/themes on the card, for themes of one's own: the image's README and examples to start from (once). Not the
-	// Miyoo Mini Flip's own theme (flip.json, its default): a card's theme wins over the image's of the same name, so a
-	// copy there kept the Flip on the theme of its first start through every update (the charging banana never showed)
+	// Miyoo Mini Flip's own (flip.json, its default, and its colours, flip-*.json): a card's theme wins over the image's
+	// of the same name, so a copy there kept the Flip on the theme of its first start through every update (the charging
+	// banana never showed)
 	if (const std::string img = banana::imageThemesDir(); access((o.data + "/themes").c_str(), F_OK) != 0 && access(img.c_str(), F_OK) == 0)
-		if (system(("mkdir -p '" + o.data + "/themes' && cp -r '" + img + "'/. '" + o.data + "/themes/' 2>/dev/null; rm -f '" + o.data + "/themes/flip.json'").c_str()) != 0) {}	// (-r: a theme's folder of pictures too)
+		if (system(("mkdir -p '" + o.data + "/themes' && cp -r '" + img + "'/. '" + o.data + "/themes/' 2>/dev/null; rm -f '" + o.data + "/themes/flip.json' '" + o.data + "/themes/'flip-*.json").c_str()) != 0) {}	// (-r: a theme's folder of pictures too)
 	// the time zone, for the clock and every game started from here (a POSIX rule, see settings.cpp)
 	if (!settings["timezone"].empty()) { setenv("TZ", settings["timezone"].c_str(), 1); tzset(); }
 	// the palette (a user theme's colours and accent set on the way) and the accent, before anything is drawn: the

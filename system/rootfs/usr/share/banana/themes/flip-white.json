@@ -1,0 +1,26 @@
+{
+  // White: the Flip's menu (flip.json's layout) in the colours of the white Flip's shell. Settings > Look & sound > Theme.
+  "name": "White",
+  "author": "BananaOS",
+  "base": "light",
+  "layout": "flip.json",
+  // its own accent (the picked game's frame, the first hint): Theme options' Accent colour says "From the theme"
+  "accent": "#e0a020",
+  "colors": { "screenBg": "#ecebe6", "ink": "#26252b", "muted": "#77736a" },
+  // (light: the hints' and tags' edges, the cart's slots, an empty picture and the full battery in its own colours)
+  "vars": {
+    "bg": "#ecebe6",
+    "card": "#ffffff",
+    "line": "#cfccc3",
+    "cart": "#dcd9d1",
+    "cartEdge": "#bdb9ae",
+    "ink": "#26252b",
+    "soft": "#77736a",
+    "strip": "#dedbd3",
+    "hintEdge": "#77736a",
+    "tagEdge": "#77736a",
+    "slot": "#bdb9ae",
+    "noPic": "#cfccc3",
+    "batteryFull": "#26252b"
+  }
+}

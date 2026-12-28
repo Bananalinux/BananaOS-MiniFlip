@@ -554,6 +554,24 @@ namespace banana
 	static const HomeSystem HOME_SYSTEMS[] = { { "nds", "Nintendo DS" }, { "gba", "Game Boy Advance" }, { "gbc", "Game Boy Color" }, { "gb", "Game Boy" },
 		{ "nes", "NES" }, { "snes", "Super Nintendo" }, { "megadrive", "Mega Drive" }, { "c64", "Commodore 64" }, { "zxspectrum", "ZX Spectrum" }, { "psx", "PlayStation" }, { "n64", "Nintendo 64" }, { "gameandwatch", "Game & Watch" } };
 
+	// the Theme row's choices. The RG DS: Banana's three, then the themes in banana/themes on the card and the image's
+	// (theme.h), but not the Flip's. The Flip: its own alone, laid out for its one 752 x 560 screen (the others are for
+	// the RG DS's two: on the Flip they ran out of memory). Banana (flip.json) first and always, what it draws with no
+	// theme picked: with no image themes (a headless run) the row had no choice, and drawing it crashed
+	// shortcut: told apart by the file's name, not its canvas; a Flip theme of one's own is named flip-<name>.json
+	static void themeChoices(bool oneScreen, std::vector<std::string>& names, std::vector<std::string>& values)
+	{
+		names.clear(); values.clear();
+		if (!oneScreen) { names = { "Dark", "Light", "Carts" }; values = { "dark", "light", "carts" }; }
+		else { names = { "Banana" }; values = { "user:flip" }; }
+		for (auto& t : userThemes())
+		{
+			if (t.value == "user:flip") continue;
+			const bool flip = t.value.compare(0, 10, "user:flip-") == 0;
+			if (flip == oneScreen) { names.push_back(t.name); values.push_back(t.value); }
+		}
+	}
+
 	void Settings::build()
 	{
 		std::string menu = data + "/settings.conf", power = data + "/bananad.conf", sd = data + "/superdrastic.conf";
@@ -583,9 +601,8 @@ namespace banana
 		auto hint = [&](std::vector<std::string> h) { items.back().hints = h; };
 		const char* D = "Look & sound";
 		{
-			// Banana's three, then the themes in banana/themes on the card and the image's examples (theme.h)
-			std::vector<std::string> names = { "Dark", "Light", "Carts" }, values = { "dark", "light", "carts" };
-			for (auto& t : userThemes()) { names.push_back(t.name); values.push_back(t.value); }
+			std::vector<std::string> names, values;
+			themeChoices(oneScreen, names, values);
 			add(D, "picture", "Theme", "How the menu looks. Your own themes go in banana/themes on the card.",
 				menu, "theme", names, values);
 		}
@@ -1337,8 +1354,7 @@ namespace banana
 		{
 			// the themes as they are on the card now: one copied over file sharing while the menu runs is listed the
 			// next time Settings opens (the list was made once, when banana-ui started)
-			it.names = { "Dark", "Light", "Carts" }; it.values = { "dark", "light", "carts" };
-			for (auto& t : userThemes()) { it.names.push_back(t.name); it.values.push_back(t.value); }
+			themeChoices(oneScreen, it.names, it.values);
 		}
 		if (it.key == "DSFLIP_SHADER" || it.key == "kms.shader")
 			shaderChoices(data, it.names, it.values);
@@ -2159,7 +2175,7 @@ namespace banana
 		// an action (Restart, Shut down, Reset...) by A alone: RIGHT repeats while held, and its repeat was the second press
 		// (and Box art's and Sync now's rows: RIGHT on them started the downloads, a held RIGHT included)
 		case Key::RIGHT: return items[sel].kind == Item::ACTION || items[sel].key == "scrape" || items[sel].key == "hs_sync" ? NONE : change(1);
-		case Key::A: if (items[sel].key == "theme") { openThemes(); return MOVED; } return change(1);	// (the gallery)
+		case Key::A: if (items[sel].key == "theme" && !oneScreen) { openThemes(); return MOVED; } return change(1);	// (the gallery; not on the Flip: its pictures are drawn by a second banana-ui, too much for the Flip's ~100 MB)
 		case Key::B:
 			if (const Subpage* s = subpageOf(groups[g]))	// a subpage: back to the row that opened it
 			{
@@ -2247,6 +2263,7 @@ namespace banana
 			{ "volume", "Look & sound", nullptr, "How loud the games are. In a game, the volume keys change it too." },
 			{ "top", "Look & sound", "Brightness", "How bright the screen is." },
 			{ "sounds", "Look & sound", nullptr, nullptr },
+			{ "theme", "Look & sound", nullptr, "How the menu looks: Banana, or one in the colour of your Flip." },
 			{ "theme_options", "Look & sound", nullptr, "The theme's colour and its motion." },
 			{ "clock", "Look & sound", nullptr, nullptr },
 			{ "date_format", "Look & sound", nullptr, nullptr },

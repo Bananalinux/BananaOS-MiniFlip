@@ -1,0 +1,20 @@
+{
+  // Black: the Flip's menu (flip.json's layout) in the colours of the black Flip's shell. Settings > Look & sound > Theme.
+  "name": "Black",
+  "author": "BananaOS",
+  "base": "dark",
+  "layout": "flip.json",
+  // its own accent (the picked game's frame, the first hint): Theme options' Accent colour says "From the theme"
+  "accent": "#f4f4f4",
+  "colors": { "screenBg": "#0a0a0c", "ink": "#f4f4f4", "muted": "#8a8a90" },
+  "vars": {
+    "bg": "#0a0a0c",
+    "card": "#141417",
+    "line": "#2a2a2f",
+    "cart": "#1e1e23",
+    "cartEdge": "#34343a",
+    "ink": "#f4f4f4",
+    "soft": "#8a8a90",
+    "strip": "#000000"
+  }
+}

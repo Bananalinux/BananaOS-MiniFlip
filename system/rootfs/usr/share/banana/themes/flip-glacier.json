@@ -1,0 +1,26 @@
+{
+  // Glacier: the Flip's menu (flip.json's layout) in the colours of a cool, clear blue. Settings > Look & sound > Theme.
+  "name": "Glacier",
+  "author": "BananaOS",
+  "base": "light",
+  "layout": "flip.json",
+  // its own accent (the picked game's frame, the first hint): Theme options' Accent colour says "From the theme"
+  "accent": "#3a9cc0",
+  "colors": { "screenBg": "#dcedf3", "ink": "#1f3a44", "muted": "#5d7f8a" },
+  // (light: the hints' and tags' edges, the cart's slots, an empty picture and the full battery in its own colours)
+  "vars": {
+    "bg": "#dcedf3",
+    "card": "#f4fafc",
+    "line": "#a9cfdc",
+    "cart": "#c6e3ed",
+    "cartEdge": "#8fc0d0",
+    "ink": "#1f3a44",
+    "soft": "#5d7f8a",
+    "strip": "#c7e1ea",
+    "hintEdge": "#5d7f8a",
+    "tagEdge": "#5d7f8a",
+    "slot": "#8fc0d0",
+    "noPic": "#a9cfdc",
+    "batteryFull": "#1f3a44"
+  }
+}

@@ -2,6 +2,7 @@
 #include "board.h"
 #include "library.h"
 #include "pool.h"
+#include "theme.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -12,6 +13,7 @@
 #include <type_traits>
 #include <unordered_map>
 #include <string_view>
+#include <unistd.h>
 
 namespace banana
 {
@@ -40,10 +42,41 @@ namespace banana
 		}
 	}
 
+	// a theme that is another's layout in colours of its own ("layout": that theme's file, beside it or in the image's
+	// themes): that file with this one's keys over it, its "vars" one by one. The Flip's colour themes are flip.json's
+	// layout each: a copy each was eight files to change for any change of the menu. One step only (no layout of a layout)
+	static JPtr readLayoutDoc(const std::string& path, std::string* why)
+	{
+		JPtr own = readJsonFile(path, why);
+		const JVal* l = own ? own->get("layout") : nullptr;
+		if (!l || !l->isStr() || l->s.empty()) return own;
+		std::string base = l->s[0] == '/' ? l->s : path.substr(0, path.rfind('/') + 1) + l->s;
+		if (access(base.c_str(), F_OK) != 0) base = std::string(imageThemesDir()) + "/" + l->s;	// (a copy on the card)
+		JPtr lay = readJsonFile(base, why);
+		if (!lay) return nullptr;
+		if (lay->get("layout")) { if (why) *why = base + ": a layout of a layout"; return nullptr; }
+		auto r = std::make_shared<JVal>(*lay);
+		for (auto& e : own->obj)
+		{
+			if (e.first == "layout") continue;
+			auto at = std::find_if(r->obj.begin(), r->obj.end(), [&](const std::pair<std::string, JPtr>& x) { return x.first == e.first; });
+			if (at == r->obj.end()) { r->obj.push_back(e); continue; }
+			if (e.first != "vars" || !at->second->isObj() || !e.second->isObj()) { at->second = e.second; continue; }
+			auto v = std::make_shared<JVal>(*at->second);
+			for (auto& x : e.second->obj)
+			{
+				auto vt = std::find_if(v->obj.begin(), v->obj.end(), [&](const std::pair<std::string, JPtr>& y) { return y.first == x.first; });
+				if (vt == v->obj.end()) v->obj.push_back(x); else vt->second = x.second;
+			}
+			at->second = v;
+		}
+		return r;
+	}
+
 	bool isLayoutTheme(const std::string& path)
 	{
 		if (path.empty()) return false;
-		JPtr j = readJsonFile(path);
+		JPtr j = readLayoutDoc(path, nullptr);
 		return j && j->get("screens") && j->get("screens")->isObj();
 	}
 
@@ -430,7 +463,7 @@ namespace banana
 			fontFiles["inter-semibold"] = interFonts + "/Inter-SemiBold.ttf";
 			fontFiles["inter-bold"] = interFonts + "/Inter-Bold.ttf";
 			std::string why;
-			doc = readJsonFile(path, &why);
+			doc = readLayoutDoc(path, &why);
 			if (!doc) { err(why); return; }
 			if (const JVal* f = doc->get("fonts"))
 				for (auto& e : f->obj) if (e.second->isStr()) fontFiles[e.first] = file(e.second->s);

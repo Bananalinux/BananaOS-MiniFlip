@@ -239,14 +239,16 @@ grep -q "powerstate: percent=42 charging=1" "$OUT/flippower.log" ||
     { echo "FAIL flip battery: $(grep 'powerstate:' "$OUT/flippower.log" || echo 'no powerstate line')"; fail=1; }
 # and the banana on the status line: green while charging, as the Flip theme draws it (it had no sign of the charger).
 # On a card as the Flip starts it the first time (no theme picked, no banana/themes yet): the examples copied to the
-# card, but not flip.json, which would win over the image's from then on and keep the card on its first version
+# card, but not flip.json (nor its colours, flip-*.json), which would win over the image's from then on and keep the card
+# on its first version
 for c in charging on; do
     D="$OUT/flipcharge-$c-data"; rm -rf "$D"; cp -r "$FF/data" "$D"; rm -rf "$D/themes"
     BANANA_BOARD=mmflip BANANA_THEMES="$D/themes" BANANA_IMAGE_THEMES="$TH" "$HERE/banana-ui" --headless "$OUT/flipcharge-$c-" \
         --size 752x560 --assets "$HERE/assets/rnds" --banana "$HERE/assets/banana" --systems "$FF/systems.conf" --roms "$FF/roms" \
         --data "$D" --script "home gba; battery 50 $c; wait 500; shot home" 2> "$OUT/flipcharge-$c.log" || { echo "FAIL flip charging: banana-ui exited $?"; fail=1; }
 done
-[ -f "$OUT/flipcharge-on-data/themes/glass-dark.json" ] && [ ! -e "$OUT/flipcharge-on-data/themes/flip.json" ] ||
+[ -f "$OUT/flipcharge-on-data/themes/glass-dark.json" ] && [ ! -e "$OUT/flipcharge-on-data/themes/flip.json" ] &&
+    [ ! -e "$OUT/flipcharge-on-data/themes/flip-gray.json" ] ||
     { echo "FAIL flip themes on the card: $(ls "$OUT/flipcharge-on-data/themes" 2>&1 | tr '\n' ' ')"; fail=1; }
 # (the banana's corner of the status line: green pixels in it)
 green() { convert "$OUT/flipcharge-$1-home-top.png" -crop 80x32+600+0 +repage -fx "g - r > 0.2" -format '%[fx:mean > 0.01]' info:; }
@@ -285,5 +287,44 @@ grep -q "^accent *= *orange" "$D/settings.conf" ||
     { echo "FAIL flip accent: no orange on the home screen after picking it"; fail=1; }
 [ "$(range flipaccent-before 400x50+0+0)" = 1 ] && [ "$(range flipaccent-after 400x50+0+0)" = 1 ] ||
     { echo "FAIL flip accent: not the Flip's theme after changing the accent colour (the RG DS's status line?)"; fail=1; }
+# the Flip's colour themes (flip-gray.json ...): flip.json's layout ("layout") in colours of their own. White, a light
+# one: drawn with no complaint about the theme, its background, the strip's line and the strip in White's colours at
+# the places flip.json's are (the lines the 2x check above reads), its hint keys dark on light
+BANANA_BOARD=mmflip "$HERE/banana-ui" --headless "$OUT/flipwhite-" --size 752x560 --assets "$HERE/assets/rnds" \
+    --banana "$HERE/assets/banana" --systems "$FF/systems.conf" --roms "$FF/roms" --data "$FF/data" --theme "$TH/flip-white.json" \
+    --script "home gba; press a; wait 1000; shot lib" 2> "$OUT/flipwhite.log" || { echo "FAIL flip colours: banana-ui exited $?"; fail=1; }
+grep -q "theme:" "$OUT/flipwhite.log" && { echo "FAIL flip colours: the theme: $(grep 'theme:' "$OUT/flipwhite.log" | head -2)"; fail=1; }
+wpx() { convert "$OUT/flipwhite-lib-top.png" -format "%[hex:p{$1,$2}]" info: | cut -c1-6; }
+[ "$(wpx 376 479)" = ECEBE6 ] && [ "$(wpx 376 480)" = CFCCC3 ] && [ "$(wpx 376 482)" = DEDBD3 ] ||
+    { echo "FAIL flip colours: White's background, strip line and strip aren't its own: $(wpx 376 479) $(wpx 376 480) $(wpx 376 482)"; fail=1; }
+# the Theme row on the Flip (Look & sound): Banana, its default, first, then the seven colours; none of the RG DS's
+# themes (laid out for two screens: on the Flip they ran out of memory). And on the RG DS none of the Flip's
+D="$OUT/flipthemes-data"; rm -rf "$D"; cp -r "$FF/data" "$D"; rm -rf "$D/themes"; mkdir -p "$D/themes"
+sed -i '/^theme *=/d; /^accent *=/d' "$D/settings.conf"
+for b in mmflip rgds; do
+    sz=752x560; [ $b = rgds ] && sz=640x480
+    BANANA_BOARD=$b BANANA_THEMES="$D/themes" BANANA_IMAGE_THEMES="$TH" "$HERE/banana-ui" --headless "$OUT/flipthemes-$b-" --size $sz \
+        --assets "$HERE/assets/rnds" --banana "$HERE/assets/banana" --systems "$FF/systems.conf" --roms "$FF/roms" --data "$D" \
+        --script "home gba; texts" 2> "$OUT/flipthemes-$b.log" || { echo "FAIL flip theme row ($b): banana-ui exited $?"; fail=1; }
+done
+row=$(sed -n 's/.*texts row Look & sound > Theme: //p' "$OUT/flipthemes-mmflip.log")
+[ "$row" = "Banana | Black | Glacier | Gray | Indigo | Pink | White | Yellow" ] || { echo "FAIL flip theme row: the Flip's choices are: $row"; fail=1; }
+row=$(sed -n 's/.*texts row Look & sound > Theme: //p' "$OUT/flipthemes-rgds.log")
+case "$row" in "Dark | Light | Carts | "*) ;; *) echo "FAIL flip theme row: the RG DS's choices are: $row"; fail=1 ;; esac
+echo "$row" | grep -q -E "Banana|Glacier|Indigo|Yellow" && { echo "FAIL flip theme row: the Flip's themes on the RG DS: $row"; fail=1; }
+# picked there: a step right from Banana is Black, saved as the card's theme. The menu started again on that card, as
+# the Flip starts it (no --theme; a headless run keeps its first menu through a change, the handheld makes it again):
+# Black's background (#0a0a0c) and Black's accent on the picked tile (#f4f4f4), the Flip's layout (its status line's
+# left empty)
+BANANA_BOARD=mmflip BANANA_THEMES="$D/themes" BANANA_IMAGE_THEMES="$TH" "$HERE/banana-ui" --headless "$OUT/flippick-" --size 752x560 \
+    --assets "$HERE/assets/rnds" --banana "$HERE/assets/banana" --systems "$FF/systems.conf" --roms "$FF/roms" --data "$D" \
+    --script "home gba; press start; row Look & sound theme; press right" 2> "$OUT/flippick.log" || { echo "FAIL flip theme pick: banana-ui exited $?"; fail=1; }
+grep -q "^theme *= *user:flip-black" "$D/settings.conf" || { echo "FAIL flip theme pick: $(grep '^theme' "$D/settings.conf" || echo 'no theme saved')"; fail=1; }
+BANANA_BOARD=mmflip BANANA_THEMES="$D/themes" BANANA_IMAGE_THEMES="$TH" "$HERE/banana-ui" --headless "$OUT/flippick-" --size 752x560 \
+    --assets "$HERE/assets/rnds" --banana "$HERE/assets/banana" --systems "$FF/systems.conf" --roms "$FF/roms" --data "$D" \
+    --script "home gba; wait 1000; shot after" 2> "$OUT/flippick2.log" || { echo "FAIL flip theme pick: banana-ui exited $?"; fail=1; }
+kpx() { convert "$OUT/flippick-after-top.png" -format "%[hex:p{$1,$2}]" info: | cut -c1-6; }
+[ "$(kpx 376 470)" = 0A0A0C ] && [ "$(kpx 376 113)" = F4F4F4 ] && [ "$(range flippick-after 400x50+0+0)" = 1 ] ||
+    { echo "FAIL flip theme pick: the home screen isn't Black's Flip layout (background $(kpx 376 470), the picked tile's frame $(kpx 376 113))"; fail=1; }
 [ $fail = 0 ] && echo "flip theme: all checks passed"
 exit $fail
