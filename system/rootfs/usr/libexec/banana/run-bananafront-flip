@@ -10,7 +10,8 @@
 #   BANANA_ROOT=<dir>                       the data partition somewhere else than /data (the tests' cards, the test
 #                                           bench); BANANA_BORDERS the borders' folder; BANANAFRONT_BIN another build;
 #                                           BANANA_LIBRETRO the cores' folder; BANANA_LIBEXEC the scripts' (ra-coreopts,
-#                                           gba-seed); BANANAFRONT_STATS a stats file
+#                                           gba-seed); BANANAFRONT_STATS a stats file; BANANA_CPUFREQ the clock's
+#                                           cpufreq folder
 DATA=${BANANA_ROOT:-/data}
 BF=${BANANAFRONT_BIN:-/usr/bin/bananafront}
 CORES=${BANANA_LIBRETRO:-/usr/lib/libretro}
@@ -57,4 +58,16 @@ export BANANAFRONT_ROM_CACHE="$DATA/bananafront/rom-cache"
 mkdir -p "$BANANAFRONT_ROM_CACHE" && rm -f "$BANANAFRONT_ROM_CACHE"/bananafront-*
 L=$DATA/banana/logs
 [ -f "$L/bananafront.log" ] && mv -f "$L/bananafront.log" "$L/bananafront.1.log"
-exec "$BF" "$@" 2> "$L/bananafront.log"
+# the CPU held at its top clock while the game runs, put back after (so not exec): BananaFront's floor governor started
+# at 600 MHz and climbed a step per late frame, so a game turning heavy after a calm stretch missed frames for a second
+# ("GBA isn't at full speed", a tester, 2026-12-28), and on this SoC the clock doesn't change the power (Golden Sun:
+# 1.54 W at 600 MHz, 1.52 W at 1200, PHASE2). Raising the min lifts the clock under ondemand; flipd lowers both
+# limits while asleep and puts them back
+CF=${BANANA_CPUFREQ:-/sys/devices/system/cpu/cpu0/cpufreq}
+min=$(cat "$CF/scaling_min_freq" 2>/dev/null)
+[ -n "$min" ] && cat "$CF/scaling_max_freq" > "$CF/scaling_min_freq" 2>/dev/null
+export BANANAFRONT_FLOOR=0
+"$BF" "$@" 2> "$L/bananafront.log"
+r=$?
+[ -n "$min" ] && echo "$min" > "$CF/scaling_min_freq" 2>/dev/null
+exit $r

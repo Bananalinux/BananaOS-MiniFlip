@@ -15,6 +15,8 @@ mkfifo "$T/buttons" "$T/lid"
 exec 7<>"$T/buttons" 8<>"$T/lid"	# (held open: flipd's ends never see a writer leave)
 echo 10 > "$T/pwm/duty_cycle"
 echo 1200000 > "$T/cpu/scaling_max_freq"; echo 400000 > "$T/cpu/cpuinfo_min_freq"
+# (the min at the top too: run-bananafront-flip holds it there while a game runs)
+echo 1200000 > "$T/cpu/scaling_min_freq"
 echo 1 > "$T/hall"
 # axp <reg 0x00> <reg 0x01> <reg 0xB9> <mV>: the AXP223's registers that flipd reads, rewritten in place (flipd keeps
 # the file open). 0x00: 0x30 USB power; 0x01: 0x40 charging; 0xB9: 0x80 | the level
@@ -67,12 +69,15 @@ tap $POWER
 WHAT="a power tap sleeps"; ok until_ 2 is duty 0
 WHAT="asleep: the game stopped"; ok until_ 2 is gstate T
 WHAT="asleep: the clock at its lowest"; ok is "cat $T/cpu/scaling_max_freq" 400000
+# (the min as well: the kernel refuses a max under the min, so the max alone left a game's clock at the top asleep)
+WHAT="asleep: the min at its lowest too"; ok is "cat $T/cpu/scaling_min_freq" 400000
 tap $KEY_A; sleep 0.5
 WHAT="asleep: a button doesn't wake it"; ok is duty 0
 tap $POWER
 WHAT="a power tap wakes"; ok until_ 2 is duty 80
 WHAT="awake: the game going on"; ok until_ 2 sh -c "[ \"\$(awk '{ print \$3 }' /proc/$G/stat)\" != T ]"
 WHAT="awake: the clock back"; ok is "cat $T/cpu/scaling_max_freq" 1200000
+WHAT="awake: the game's min back"; ok is "cat $T/cpu/scaling_min_freq" 1200000
 
 # the lid sends KEY_POWER too, on its own device: never the power button
 ev "$T/lid" $POWER 1; ev "$T/lid" $POWER 0; sleep 0.5

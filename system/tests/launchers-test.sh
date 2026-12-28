@@ -1609,12 +1609,14 @@ check "$(grep -c "MAME doesn't know Unknown" "$GWL/err")" "1" "run-gw: unknown .
 echo "run-bananafront-flip: the Miyoo Mini Flip's games, Settings > Games > the system's page"
 FC=$T/flipcard; mkdir -p "$FC/banana" "$FC/cores" "$FC/run" "$FC/bin"
 touch "$FC/cores/gpsp_libretro.so" "$FC/cores/bananagba_libretro.so"
-printf '#!/bin/sh\nprintf "%%s\\n" "$@" > "%s/args"\nprintf "%%s" "$BANANAFRONT_ROM_CACHE" > "%s/romcache"\n' "$FC" "$FC" > "$FC/bin/bananafront"; chmod +x "$FC/bin/bananafront"
+mkdir -p "$FC/cpu"; echo 400000 > "$FC/cpu/scaling_min_freq"; echo 1200000 > "$FC/cpu/scaling_max_freq"
+printf '#!/bin/sh\nprintf "%%s\\n" "$@" > "%s/args"\nprintf "%%s" "$BANANAFRONT_ROM_CACHE" > "%s/romcache"\necho "$(cat "%s/cpu/scaling_min_freq") $BANANAFRONT_FLOOR" > "%s/clock"\nexit 3\n' "$FC" "$FC" "$FC" "$FC" > "$FC/bin/bananafront"; chmod +x "$FC/bin/bananafront"
 # flip <settings.conf lines>: the launcher's arguments to BananaFront, one a line
 flip() {
     printf '%s\n' "$@" > "$FC/banana/settings.conf"; rm -f "$FC/args"
     BANANA_ROOT=$FC BANANA_LIBRETRO=$FC/cores BANANAFRONT_BIN=$FC/bin/bananafront BANANA_BORDERS=$R/system/rootfs/usr/share/banana/borders \
-        BANANA_LIBEXEC=$L BANANA_RUN=$FC/run BANANA_SYSTEM=gba sh "$L/run-bananafront-flip" gpsp /roms/gba/a.gba 2>/dev/null
+        BANANA_LIBEXEC=$L BANANA_RUN=$FC/run BANANA_SYSTEM=gba BANANA_CPUFREQ=$FC/cpu sh "$L/run-bananafront-flip" gpsp /roms/gba/a.gba 2>/dev/null
+    echo $? > "$FC/rc"
     cat "$FC/args" 2>/dev/null
 }
 check "$(flip 'ra_border.gba = on' | grep -A1 -x -- --border | tail -n 1)" "$R/system/rootfs/usr/share/banana/borders/752x560/flip/gba.png" "Screen border on: the Flip's GBA border"
@@ -1635,6 +1637,10 @@ check "$(flip | grep -A1 -x -- --save-dir | tail -n 1)" "$FC/saves/gba" "the sav
 # (a zipped game's copy in /tmp, memory, beside the menu: the kernel killed the menu mid-game on the Flip, 2026-12-21)
 mkdir -p "$FC/bananafront/rom-cache"; : > "$FC/bananafront/rom-cache/bananafront-99999-old.gba"; flip > /dev/null
 check "$(cat "$FC/romcache") $(ls "$FC/bananafront/rom-cache" | wc -l)" "$FC/bananafront/rom-cache 0" "a zipped game unpacked on the card (rom-cache), not in memory; what a crashed game left there gone"
+# (the floor governor came in late on heavy scenes, "GBA isn't at full speed", 2026-12-28; the clock costs no power there)
+flip > /dev/null
+check "$(cat "$FC/clock")" "1200000 0" "the game at the top clock (the min raised to the max), BananaFront's floor governor off"
+check "$(cat "$FC/cpu/scaling_min_freq") $(cat "$FC/rc")" "400000 3" "after the game: the min put back, the game's exit code passed on"
 
 echo "launchers-test: $passed passed, $failed failed"
 [ $failed = 0 ]

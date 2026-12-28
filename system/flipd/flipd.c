@@ -173,20 +173,26 @@ static void duty(int d)
 }
 
 /* ---- the clock: held at its lowest while asleep ----------------------------------------------------------------- */
-static int max_freq_saved;
+/* Both limits: a game holds scaling_min_freq at the top (run-bananafront-flip), and the kernel refuses a max under the
+ * min, so lowering the max alone left the clock at the top while asleep. Down: the min first; back: the max first */
+static int max_freq_saved, min_freq_saved;
 static void clock_low(int low)
 {
-	char p[512];
-	snprintf(p, sizeof p, "%s/scaling_max_freq", CPUFREQ);
+	char pmax[512], pmin[512];
+	snprintf(pmax, sizeof pmax, "%s/scaling_max_freq", CPUFREQ);
+	snprintf(pmin, sizeof pmin, "%s/scaling_min_freq", CPUFREQ);
 	if (low) {
-		max_freq_saved = read_int(p, 0);
+		max_freq_saved = read_int(pmax, 0);
+		min_freq_saved = read_int(pmin, 0);
 		char q[512];
 		snprintf(q, sizeof q, "%s/cpuinfo_min_freq", CPUFREQ);
 		int lo = read_int(q, 0);
-		if (lo > 0 && max_freq_saved > 0) write_int(p, lo);
-	} else if (max_freq_saved > 0) {
-		write_int(p, max_freq_saved);
-		max_freq_saved = 0;
+		if (lo > 0 && min_freq_saved > 0) write_int(pmin, lo);
+		if (lo > 0 && max_freq_saved > 0) write_int(pmax, lo);
+	} else {
+		if (max_freq_saved > 0) write_int(pmax, max_freq_saved);
+		if (min_freq_saved > 0) write_int(pmin, min_freq_saved);
+		max_freq_saved = min_freq_saved = 0;
 	}
 }
 
