@@ -12,14 +12,11 @@
     "bg": "#f2c230",
     "card": "#ffe07a",
     "line": "#c99a10",
-    "cart": "#e9b51f",
-    "cartEdge": "#b88a08",
     "ink": "#2a2008",
     "soft": "#6a5212",
     "strip": "#dcaa14",
     "hintEdge": "#6a5212",
     "tagEdge": "#6a5212",
-    "slot": "#b88a08",
     "noPic": "#c99a10",
     "batteryFull": "#2a2008"
   }

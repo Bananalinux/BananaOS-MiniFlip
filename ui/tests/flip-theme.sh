@@ -29,7 +29,7 @@ done
 px() { convert "$OUT/flip-lib-top.png" -format "%[hex:p{$1,$2}]" info: | cut -c1-6; }
 [ "$(px 376 479)" = 17161C ] && [ "$(px 376 480)" = 34323C ] && [ "$(px 376 481)" = 34323C ] && [ "$(px 376 482)" = 0F0E13 ] ||
     { echo "FAIL flip: the strip's line isn't 2 px at 480: $(px 376 479) $(px 376 480) $(px 376 481) $(px 376 482)"; fail=1; }
-# the shelf's move eased once: by the scroll (behavior.scrollEase), the carts' places following it as it is. A "smooth" on
+# the shelf's move eased once: by the scroll (behavior.scrollEase), the covers' places following it as it is. A "smooth" on
 # them as well restarted their move every frame the scroll changed, and the shelf stood still for 0.5-0.7 s after
 # each press on the device (the headless pictures don't show it: they don't step the time)
 T=$(dirname "$0")/../../system/rootfs/usr/share/banana/themes/flip.json
@@ -62,8 +62,9 @@ yellow() { convert "$OUT/flipset-$1-top.png" -format "%[fx:p{$2,$3}.r>0.75 && p{
 [ "$(convert "$OUT/flipset-page-top.png" -format "%[fx:p{700,520}==p{700,490}]" info:)" = 0 ] ||
     { echo "FAIL flip settings: no chip in the strip at 700,520"; fail=1; }
 # the Flip's own rows (Settings::boardRows): six groups about the handheld, Games with a row for the card's systems
-# (the fixture's GBA) and that system's page; nothing of the RG DS's (the DS, RetroArch, the second screen, Bluetooth,
-# its hotkeys and updates). "We will not support Nintendo DS on it" (2026-12-17)
+# (the fixture's GBA) and that system's page, and Box art: box art fetched for the systems picked (before, only a game
+# at a time from its page; named for the box, not "artworks", the user, 2026-12-31); nothing of the RG DS's (the DS, RetroArch, the second screen, Bluetooth,
+# its hotkeys and updates, its two screens' cover rows). "We will not support Nintendo DS on it" (2026-12-17)
 BANANA_BOARD=mmflip "$HERE/banana-ui" --headless "$OUT/flipset-" --size 752x560 --assets "$HERE/assets/rnds" --banana "$HERE/assets/banana" \
     --systems "$FF/systems.conf" --roms "$FF/roms" --data "$FF/data" \
     --theme "$HERE/../system/rootfs/usr/share/banana/themes/flip.json" --script "home gba; helpcheck" 2> "$OUT/flipset-rows.log" ||
@@ -72,10 +73,20 @@ rows=$(sed -n 's/.*helpcheck \(.*\): \(fits\|OVERFLOW\).*/\1/p' "$OUT/flipset-ro
 tiles=$(echo "$rows" | sed 's/ > .*//' | uniq | head -6 | tr '\n' '|')
 [ "$tiles" = "Games|Look & sound|Network|Sleep & power|System|About|" ] || { echo "FAIL flip settings rows: the groups are $tiles"; fail=1; }
 for want in "Games > Game Boy Advance" "Game Boy Advance > Screen border" "Look & sound > Brightness" "Look & sound > Volume" \
-    "Network > Wi-Fi" "Sleep & power > Closing the lid" "System > Language" "About > About" "Power > Shut down"; do
+    "Network > Wi-Fi" "Sleep & power > Closing the lid" "System > Language" "About > About" "Power > Shut down" \
+    "Games > Box art" "Box art > Fetch box art" "Box art > Systems" "Box art systems > Game Boy Advance"; do
     echo "$rows" | grep -qx "$want" || { echo "FAIL flip settings rows: no $want"; fail=1; }
 done
-bad=$(echo "$rows" | grep -E "Nintendo DS|SuperDrastic|BananaDS|RetroArch|Second screen|Bluetooth|Hotkeys|Updates|Other systems|Top brightness|Bottom brightness" | head -3)
+# and the GBA page's Emulator with the card's two cores (BANANA_LIBRETRO: made-up ones), gpSP first: it was left out on
+# the Flip, and gpSP or BananaGBA couldn't be picked (a tester, 2026-12-30). With no cores, no row (above)
+LR="$OUT/flip-libretro"; mkdir -p "$LR"; : > "$LR/gpsp_libretro.so"; : > "$LR/bananagba_libretro.so"
+BANANA_BOARD=mmflip BANANA_LIBRETRO="$LR" "$HERE/banana-ui" --headless "$OUT/flipcore-" --size 752x560 --assets "$HERE/assets/rnds" \
+    --banana "$HERE/assets/banana" --systems "$FF/systems.conf" --roms "$FF/roms" --data "$FF/data" \
+    --theme "$HERE/../system/rootfs/usr/share/banana/themes/flip.json" --script "home gba; texts" 2> "$OUT/flipcore.log" ||
+    { echo "FAIL flip emulator row: banana-ui exited $?"; fail=1; }
+row=$(sed -n 's/.*texts row Game Boy Advance > Emulator: //p' "$OUT/flipcore.log")
+[ "$row" = "gpSP | BananaGBA" ] || { echo "FAIL flip emulator row: its choices are '$row'"; fail=1; }
+bad=$(echo "$rows" | grep -E "Nintendo DS|SuperDrastic|BananaDS|RetroArch|Second screen|Bluetooth|Hotkeys|Updates|Other systems|Top brightness|Bottom brightness|Top screen|Bottom screen|artworks" | head -3)
 [ -z "$bad" ] || { echo "FAIL flip settings rows: the RG DS's rows: $bad"; fail=1; }
 # the board picks the Flip theme by itself (no --theme, as the handheld starts the menu): the same picture as with it
 TH="$HERE/../system/rootfs/usr/share/banana/themes"
@@ -254,6 +265,36 @@ done
 green() { convert "$OUT/flipcharge-$1-home-top.png" -crop 80x32+600+0 +repage -fx "g - r > 0.2" -format '%[fx:mean > 0.01]' info:; }
 [ "$(green charging)" = 1 ] && [ "$(green on)" = 0 ] ||
     { echo "FAIL flip charging: the banana isn't green while charging, or is on the battery ($(green charging) $(green on))"; fail=1; }
+# box art whole, whatever its shape: a tall cover (NES, Mega Drive) with a red band at its top and a blue one at its
+# bottom, picked on the shelf (72 x 54 at 1.42x around 188,93: the tall cover's box 165-211 x 54-131, device 2x), both
+# bands seen; and halfway through the launch growing it (both bands in its middle column). A GBA cart's wide window filled with the cover
+# cut its top and bottom off, the title with them (a tester, 2026-12-30)
+TC="$OUT/fliptall"; rm -rf "$TC"; mkdir -p "$TC/roms/gba/media/box" "$TC/data"
+head -c 4096 /dev/zero > "$TC/roms/gba/Tall Tale.gba"
+convert -size 150x250 xc:'#808080' -fill '#ff0000' -draw 'rectangle 0,0 150,30' -fill '#0000ff' -draw 'rectangle 0,220 150,250' \
+    "$TC/roms/gba/media/box/Tall Tale.png"
+"$HERE/banana-ui" --headless "$OUT/fliptall-" --size 752x560 --assets "$HERE/assets/rnds" --banana "$HERE/assets/banana" \
+    --systems "$FF/systems.conf" --roms "$TC/roms" --data "$TC/data" --theme "$HERE/../system/rootfs/usr/share/banana/themes/flip.json" \
+    --script "home gba; wait 800; press a; wait 1500; shot lib; press a; wait 330; shot launch; wait 1" 2> "$OUT/fliptall.log" ||
+    { echo "FAIL flip box art: banana-ui exited $?"; fail=1; }
+tpx() { convert "$OUT/fliptall-$1-top.png" -format "%[hex:p{$2,$3}]" info: | cut -c1-6; }
+[ "$(tpx lib 376 114)" = FF0000 ] && [ "$(tpx lib 376 256)" = 0000FF ] && [ "$(tpx lib 376 185)" = 808080 ] ||
+    { echo "FAIL flip box art: a tall cover isn't whole on the shelf (top $(tpx lib 376 114), middle $(tpx lib 376 185), bottom $(tpx lib 376 256))"; fail=1; }
+band() { convert "$OUT/fliptall-launch-top.png" -crop 1x480+376+0 +repage -fx "$1" -format '%[fx:mean > 0.01]' info:; }
+[ "$(band 'r > 0.9 && g < 0.1 && b < 0.1')" = 1 ] && [ "$(band 'b > 0.9 && r < 0.1 && g < 0.1')" = 1 ] ||
+    { echo "FAIL flip box art: the launch's cover isn't whole (red $(band 'r > 0.9 && g < 0.1 && b < 0.1'), blue $(band 'b > 0.9 && r < 0.1 && g < 0.1'))"; fail=1; }
+# Wi-Fi joined: its mark before the clock on the status line (canvas 236-250 x 7-21, device 472-500 x 14-42); not
+# joined, nothing there. Nothing on the screen said Wi-Fi worked (a tester, 2026-12-30)
+for w in up down; do
+    mkdir -p "$OUT/flip-wlan-$w"; echo "$w" > "$OUT/flip-wlan-$w/operstate"
+    BANANA_BOARD=mmflip BANANA_WLAN="$OUT/flip-wlan-$w" "$HERE/banana-ui" --headless "$OUT/flipwifi-$w-" --size 752x560 \
+        --assets "$HERE/assets/rnds" --banana "$HERE/assets/banana" --systems "$FF/systems.conf" --roms "$FF/roms" \
+        --data "$FF/data" --theme "$HERE/../system/rootfs/usr/share/banana/themes/flip.json" \
+        --script "home gba; wait 500; shot home" 2> "$OUT/flipwifi-$w.log" || { echo "FAIL flip wifi: banana-ui exited $?"; fail=1; }
+done
+lit() { convert "$OUT/flipwifi-$1-home-top.png" -crop 28x28+472+14 +repage -format '%[fx:maxima > 0.8]' info:; }
+[ "$(lit up)" = 1 ] && [ "$(lit down)" = 0 ] ||
+    { echo "FAIL flip wifi: the mark isn't there joined, or is there not joined ($(lit up) $(lit down))"; fail=1; }
 # nothing said twice on the small screen (the user, 2026-12-18): the shelf's status line without the system's name and
 # its games (the tab says it), the card without "12 / 1071"; Settings without "6 groups" and a page's "01 / 05" (the
 # Settings ones over the page's texture: text is 0.2 and more, the texture 0.03)
@@ -326,5 +367,17 @@ BANANA_BOARD=mmflip BANANA_THEMES="$D/themes" BANANA_IMAGE_THEMES="$TH" "$HERE/b
 kpx() { convert "$OUT/flippick-after-top.png" -format "%[hex:p{$1,$2}]" info: | cut -c1-6; }
 [ "$(kpx 376 470)" = 0A0A0C ] && [ "$(kpx 376 113)" = F4F4F4 ] && [ "$(range flippick-after 400x50+0+0)" = 1 ] ||
     { echo "FAIL flip theme pick: the home screen isn't Black's Flip layout (background $(kpx 376 470), the picked tile's frame $(kpx 376 113))"; fail=1; }
+
+# the charging screen, after a start by the charger (banana-ui --charging, while flipd says "charging"): the bunch and a
+# battery of five bars, one each 20 %, the next one blinking (lit here). At 47 %: three lit (two and the blinking one),
+# two dark; full: all five. Plugging the charger in started the whole system, and it stayed on (the user, 2026-12-31)
+"$HERE/banana-ui" --headless "$OUT/flipcharge-" --size 752x560 --assets "$HERE/assets/rnds" --banana "$HERE/assets/banana" \
+    --systems "$FF/systems.conf" --roms "$FF/roms" --data "$FF/data" --script "charging half 47; charging full 100" 2> "$OUT/flipcharge.log" ||
+    { echo "FAIL flip charging screen: banana-ui exited $?"; fail=1; }
+cpx() { convert "$OUT/flipcharge-$1-top.png" -format "%[hex:p{$2,$3}]" info: | cut -c1-6; }
+bars() { for x in 316 344 372 400 428; do [ "$(cpx "$1" $x 388)" = 7AE07A ] && printf 1 || printf 0; done; }
+[ "$(bars half)" = 11100 ] && [ "$(bars full)" = 11111 ] && [ "$(cpx half 375 300)" != 000000 ] ||
+    { echo "FAIL flip charging screen: bars $(bars half) at 47 %, $(bars full) full, the bunch $(cpx half 375 300)"; fail=1; }
+
 [ $fail = 0 ] && echo "flip theme: all checks passed"
 exit $fail

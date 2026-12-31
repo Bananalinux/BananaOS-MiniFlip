@@ -394,6 +394,10 @@ namespace banana
 	// Dawn at 2x: none 0.0% missed refreshes in 6 min, the LCD grid 0.6-1%, measured 2026-10-18)
 	// two texts joined, each translated on its own: the joined text has no line of its own in a translation, so a help
 	// with a note added for one handheld (the RG DS Plus's shader note) stayed English (i18n report, 2026-10-25)
+	// the box art pages' names: on the Miyoo Mini Flip the scrape fetches box art alone (banana-scrape), and "artworks"
+	// read as something else than the game's box (the user, 2026-12-31)
+	static const char* artPage() { static const char* n = banana::detectBoard() == "mmflip" ? "Box art" : "Scrape artworks"; return n; }
+	static const char* artSystems() { static const char* n = banana::detectBoard() == "mmflip" ? "Box art systems" : "Artwork systems"; return n; }
 	static std::string joinTr(const std::string& a, const std::string& b) { return lang::tr(a) + " " + lang::tr(b); }
 	static const char* PLUS_SHADER_NOTE = "On the Plus a shader also heats the chip: a heavy 3D game can drop frames after a few minutes. Give such a game None on its own page (X in the library).";
 
@@ -515,7 +519,9 @@ namespace banana
 	}
 	static bool coreInstalled(const std::string& core)
 	{
-		return access(("/usr/lib/libretro/" + core + "_libretro.so").c_str(), F_OK) == 0
+		// (BANANA_LIBRETRO: the image's cores somewhere else, as the launchers take it: the tests' made-up cores)
+		const char* d = getenv("BANANA_LIBRETRO");
+		return access(((d && *d ? std::string(d) : std::string("/usr/lib/libretro")) + "/" + core + "_libretro.so").c_str(), F_OK) == 0
 			|| access(("/data/retroarch/cores/" + core + "_libretro.so").c_str(), F_OK) == 0;
 	}
 	static void coreChoices(const RaSystem& sys, std::vector<std::string>& names, std::vector<std::string>& values)
@@ -1074,7 +1080,7 @@ namespace banana
 		}
 		// the Scrape artworks page (Look & sound > Scrape artworks); its Systems page's rows are addShelfRows()
 		{
-			const char* BA = "Scrape artworks";
+			const char* BA = artPage();
 			add(BA, "picture", "Fetch artworks", "Covers, logos, title screens, genres and years for the systems picked. Needs Wi-Fi.",
 				"", "scrape", {}, {}, Item::PAGE);
 			add(BA, "picture", "Systems", "Which systems' games get artworks.", "", "art_systems", {}, {}, Item::PAGE);
@@ -1793,8 +1799,8 @@ namespace banana
 				{ "net_bt", "Bluetooth", "bluetooth" },
 				{ "net_share", "File sharing", "share" },
 				{ "sys_updates", "Updates" },
-				{ "sys_boxart", "Scrape artworks" },
-				{ "art_systems", "Artwork systems" },
+				{ "sys_boxart", artPage() },
+				{ "art_systems", artSystems() },
 				{ "sys_parental", "Parental controls", "parental" },
 					{ "boxart_top_sys", "Top screen per system" },
 					{ "boxart_bottom_sys", "Bottom screen per system" },
@@ -2284,14 +2290,19 @@ namespace banana
 			{ "developer", "System", nullptr, nullptr },
 			{ "about", "About", nullptr, nullptr },
 			{ "credits", "About", nullptr, nullptr },
+			// (after the systems in Games: their covers. Left out, a cover could only be fetched a game at a time, from its
+			// page, 2026-12-31)
+			{ "sys_boxart", "Games", "Box art", "The box art of your games, for the systems you pick. Needs Wi-Fi." },
 		};
 		static const char* const TILES[] = { "Games", "Look & sound", "Network", "Sleep & power", "System", "About" };
 		// the rows of the pages those open, as they are; and on a system's page its picture and buttons (no Picture size:
 		// the Flip draws every game at exactly 3x until its scaler does more, so it would change nothing)
 		static const std::set<std::string> PAGE_ROWS = { "accent", "accent_text", "motion", "theme_reset", "share", "share_login",
 			"share_account", "ssh", "parental", "parental_pin", "parental_games", "parental_minutes", "recorder", "dev_hide",
-			"sleep", "reboot", "poweroff" };
-		static const char* const SYSTEM_ROWS[] = { "ra_border.", "ra_colour.", "ra_gb_palette.", "ra_swap_ab.", "ra_swap_xy." };
+			"sleep", "reboot", "poweroff", "scrape", "art_systems", "boxart_source", "igdb_account" };
+		// (and its Emulator, core.<system>, which run-bananafront-flip reads: it was left out, and gpSP or BananaGBA
+		// couldn't be picked, "I don't see any option of switching between gpSP or BananaGBA", a tester)
+		static const char* const SYSTEM_ROWS[] = { "core.", "ra_border.", "ra_colour.", "ra_gb_palette.", "ra_swap_ab.", "ra_swap_xy." };
 		std::map<std::string, std::string> onCard;	// the systems on the card: id, name
 		for (auto& sy : shelfSystems) onCard[sy.first] = sy.second;
 		// (every system's page keeps its rows: the first run, from build(), is before the card's systems are known, and
@@ -2324,10 +2335,19 @@ namespace banana
 				it.help = "How this system's games look, and their buttons.";
 				keep = true;
 			}
-			if (!keep) keep = PAGE_ROWS.count(key) > 0;
+			if (!keep) keep = PAGE_ROWS.count(key) > 0 || it.section == artSystems();	// (Box art > Systems)
 			if (!keep && systemPages.count(it.section))
 				for (const char* pre : SYSTEM_ROWS) keep = keep || key.rfind(pre, 0) == 0;
 			if (!keep) continue;
+			// the box art page's rows (box art alone fetched here: banana-scrape)
+			if (key == "scrape") { it.label = "Fetch box art"; it.help = "The box art of the games in the systems picked. Needs Wi-Fi."; }
+			if (key == "art_systems") it.help = "Which systems' games get box art.";
+			if (key == "boxart_source") { it.label = "Box art from"; it.help = "Where the box art comes from."; }
+			if (it.section == artSystems())
+			{
+				it.help = "Whether Fetch box art gets this system's box art.";
+				it.hints = { "Its games get box art.", "Left as they are: what they have stays." };
+			}
 			if (systemPages.count(it.section))
 			{
 				// one system's page, with no "all systems" rows on the Flip to follow: its own value only (and the
@@ -2343,6 +2363,8 @@ namespace banana
 					if (key.rfind("ra_border.", 0) == 0) it.def = "on";
 					load(it);
 				}
+				if (key == "core.gba") it.help = "The emulator for GBA games. gpSP: the fastest, the lightest on the battery. BananaGBA: the most accurate, for the few games gpSP gets wrong.";
+				else if (key.rfind("core.", 0) == 0) it.help = "The emulator for this system's games.";
 				if (key.rfind("ra_swap_ab.", 0) == 0) it.help = "On: A and B swap places in this system's games, for hands used to the other layout.";
 				if (key.rfind("ra_swap_xy.", 0) == 0) it.help = "On: X and Y swap places in this system's games, for hands used to the other layout.";
 			}
@@ -2417,13 +2439,13 @@ namespace banana
 		}
 		// Scrape artworks > Systems: a row each system artworks can be fetched for (artsystems.h) with games on the card (or
 		// set to Skip, to be set back), Fetch or Skip
-		items.erase(std::remove_if(items.begin(), items.end(), [](const Item& it) { return it.section == "Artwork systems"; }), items.end());
+		items.erase(std::remove_if(items.begin(), items.end(), [](const Item& it) { return it.section == artSystems(); }), items.end());
 		for (auto& sy : shelfSystems)
 		{
 			if (!banana::artCollections().count(sy.first)) continue;
 			if (!gameSystems.empty() && !gameSystems.count(sy.first) && getConfValue(data + "/settings.conf", "art." + sy.first, "on") != "off") continue;
 			Item it;
-			it.section = "Artwork systems"; it.icon = "picture"; it.label = sy.second; it.file = data + "/settings.conf"; it.key = "art." + sy.first;
+			it.section = artSystems(); it.icon = "picture"; it.label = sy.second; it.file = data + "/settings.conf"; it.key = "art." + sy.first;
 			it.help = "Whether Fetch artworks gets this system's covers, logos and title screens.";
 			it.names = { "Fetch", "Skip" }; it.values = { "on", "off" };
 			it.hints = { "Its games get artworks.", "Left as they are: what they have stays." };
@@ -3544,7 +3566,7 @@ namespace banana
 		else if (it.kind == Item::PAGE && it.key == "art_systems")	// how many systems get artworks
 		{
 			int on = 0, all = 0;
-			for (const Item& s : items) if (s.section == "Artwork systems") { all++; if (s.at == 0) on++; }
+			for (const Item& s : items) if (s.section == artSystems()) { all++; if (s.at == 0) on++; }
 			v = on == all ? "All" : std::to_string(on) + " of " + std::to_string(all);
 		}
 		else if (it.kind == Item::PAGE && it.key == "nds_emus")	// the DS emulator in use

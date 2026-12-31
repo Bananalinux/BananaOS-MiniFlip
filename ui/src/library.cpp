@@ -1448,7 +1448,9 @@ namespace banana
 		double now = monoSec();
 		if (onlineAt > 0 && now - onlineAt < 2) return onlineSeen;
 		onlineAt = now;
-		return onlineSeen = readLine("/sys/class/net/wlan0/operstate") == "up";
+		// (BANANA_WLAN: wlan0's folder somewhere else, the tests' made-up one)
+		const char* w = getenv("BANANA_WLAN");
+		return onlineSeen = readLine(std::string(w && *w ? w : "/sys/class/net/wlan0") + "/operstate") == "up";
 	}
 
 	int Library::openLibrary(int sys)

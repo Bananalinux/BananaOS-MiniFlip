@@ -2,7 +2,7 @@
   // Flip: BananaOS on the Miyoo Mini Flip, one 752 x 560 screen, as research/miyoo-mini-flip/PLAN.md section 6 draws it.
   // The canvas is 376 x 280 so the panel draws it at exactly 2x (Pixelify Sans and the pixel art stay sharp). The
   // bottom 40 units (80 px) are the strip: the button hints here, a banana border under a game. The 360 x 240 above it
-  // from x 8 is where a GBA game appears at 3x, so starting a game grows the cart's picture into that box.
+  // from x 8 is where a GBA game appears at 3x, so starting a game grows the cover into that box.
   // Only the "top" screen is drawn: the Flip has one. Its colour themes (flip-gray.json ...) are this layout in
   // colours of their own ("layout": "flip.json"): every colour here is a var, so they change only "vars".
   "name": "Banana",
@@ -17,15 +17,12 @@
     "bg": "#17161c",
     "card": "#1f1e25",
     "line": "#34323c",
-    "cart": "#3b3942",
-    "cartEdge": "#4b4953",
     "ink": "#f1ede2",
     "soft": "#8e8a80",
     "hi": "=accent",
     "strip": "#0f0e13",
     "hintEdge": "#d9d4c7",
     "tagEdge": "#55525c",
-    "slot": "#2a2830",
     "noPic": "#26252c",
     "batteryFull": "#ffffff"
   },
@@ -41,7 +38,7 @@
     "library": [["A", "Play"], ["Y", "Favourite"]]
   },
 
-  // the shelf's move: one timed move of 130 ms, past the place a little and back (scrollEase). The carts' places follow
+  // the shelf's move: one timed move of 130 ms, past the place a little and back (scrollEase). The covers' places follow
   // the eased scroll as it is: smoothed again they started each frame's move afresh and stood still until the scroll
   // had settled, 0.5-0.7 s after a press on the device. No settle time: nothing here plays after a move
   "behavior": { "launchMs": 650, "scrollMs": 130, "scrollEase": "bounce", "settleMs": 0, "cues": { "insert": 300 } },
@@ -55,6 +52,8 @@
       // (gone as a game starts: the game's picture takes the whole box above the strip)
       "opacity": "=view == 'launch' ? 1 - easeOut(launch.progress) : 1",
       "children": [
+        // Wi-Fi joined to a network: its mark before the clock (nothing said it worked, a tester; off: nothing, as before)
+        { "type": "image", "src": "flip/wifi.png", "fit": "pixel", "right": 126, "y": 7, "w": 14, "h": 14, "tint": "=ink", "visible": "=online" },
         { "type": "text", "right": 76, "y": 9, "w": 44, "align": "right", "text": "{clock}", "font": "pixel-medium", "size": 10, "color": "=ink" },
         { "type": "image", "src": "flip/banana.png", "fit": "pixel", "right": 44, "y": 7, "w": 14, "h": 14,
           "tint": "=charging ? '#7ae07a' : battery < 0 || battery > 66 ? batteryFull : battery > 33 ? '#e8c77a' : '#a0703c'", "visible": "=battery >= 0" },
@@ -84,20 +83,15 @@
         { "type": "text", "y": 0.5, "text": "{item.label}", "font": "pixel-medium", "size": 10, "color": "=ink" }
       ]
     },
-    // a GBA cartridge, 72 x 54 at rest: the grip's ridges, the label window with the game's picture (its name is the
-    // card's, under the carts: not on the cart too)
-    "cart": {
+    // a game's cover, whole, in its own shape inside 72 x 54 (square GBA, tall NES and Mega Drive, wide SNES and N64
+    // boxes alike), a yellow bar under the picked one. A GBA cart's 62 x 40 window filled with it cut the top and bottom
+    // off every cover, its title with them (a tester, 2026-12-30)
+    "cover": {
       "type": "group", "w": 72, "h": 54,
       "children": [
-        { "type": "rect", "x": -3, "y": -3, "w": 78, "h": 60, "radius": 6, "fill": "transparent", "border": 2, "borderColor": "=hi",
-          "visible": "=sel" },
-        // (sized, not filling the group: a rect that fills its parent takes the parent's scaled size and was scaled again)
-        { "type": "rect", "w": 72, "h": 54, "radius": 4, "fill": "=cart", "border": 1, "borderColor": "=cartEdge" },
-        { "type": "list", "source": "range", "count": 12, "direction": "row", "x": 15, "y": 3, "w": 42, "h": 3,
-          "itemW": 2, "gap": 1.5, "scrollMode": "none",
-          "item": { "type": "rect", "w": 2, "h": 3, "fill": "=slot" } },
-        { "type": "image", "src": "{item.art}", "fallback": "{item.icon}", "fit": "cover", "x": 5, "y": 9, "w": 62, "h": 40,
-          "radius": 2, "placeholder": "=noPic" }
+        { "type": "image", "src": "{item.box}", "fallback": "{item.icon}", "fit": "contain", "w": 72, "h": 54,
+          "radius": 2, "placeholder": "=noPic" },
+        { "type": "rect", "x": 22, "y": 57.5, "w": 28, "h": 2, "radius": 1, "fill": "=hi", "visible": "=sel" }
       ]
     },
     // a tag on the card: a pill, yellow for the first
@@ -139,7 +133,7 @@
       ]
     },
 
-    // the shelf of one system's games, as the mockup's home: the carts, the selected one's card under them
+    // the shelf of one system's games, as the mockup's home: the covers, the selected one's card under them
     "library": {
       "top": [
         { "type": "rect", "fill": "=bg", "h": 240 },
@@ -156,10 +150,11 @@
               "color": "=item.index == sys.index ? ink : soft" } ] } },
         { "type": "text", "x": 0, "w": "100%", "y": 100, "align": "center", "text": "{empty.title}", "font": "pixel-medium", "size": 14, "color": "=ink", "visible": "=empty" },
         { "type": "text", "x": 40, "w": 296, "y": 122, "align": "center", "text": "{empty.hint}", "size": 10, "color": "=soft", "visible": "=empty", "wrap": true },
-        // the carts: the selected one in the middle, a size up, its neighbours sliding past
-        { "type": "list", "source": "games", "direction": "free", "x": 0, "y": 49, "w": 376, "h": 89, "range": 3, "clip": true,
+        // the covers: the selected one in the middle, a size up (its bar under it reaching the card's top), its neighbours
+        // sliding past
+        { "type": "list", "source": "games", "direction": "free", "x": 0, "y": 47, "w": 376, "h": 92, "range": 3, "clip": true,
           "item": {
-            "type": "group", "use": "cart", "x": "=188 + pos * 82 + sign(pos) * 16 * min(1, abs(pos))", "y": 44.5, "anchor": "center",
+            "type": "group", "use": "cover", "x": "=188 + pos * 82 + sign(pos) * 16 * min(1, abs(pos))", "y": 46, "anchor": "center",
             "scale": "=1 + 0.42 * max(0, 1 - abs(pos))", "opacity": "=1 - 0.25 * min(1, abs(pos))"
           } },
         // the card: what the game page says, so A plays at once. Its tags: the genre (not the system: its tab is above),
@@ -186,16 +181,16 @@
       ]
     },
 
-    // A: the cart's picture grows into the 360 x 240 box where the game appears (3x: 720 x 480 at 16, 0), the shelf
+    // A: the cover grows, whole, into the 360 x 240 box where the game appears (3x: 720 x 480 at 16, 0), the shelf
     // fades to black behind it; the strip under it stays
     "launch": {
       "top": [
         { "type": "rect", "fill": "=bg", "h": 240 },
         { "type": "rect", "fill": "#000000", "h": 240, "opacity": "=easeOut(launch.progress)" },
-        { "type": "image", "src": "{game.art}", "fallback": "{sys.icon}", "fit": "cover",
-          // (from the selected cart's window: the cart at 1.42x around 188, 94)
-          "x": "=lerp(144, 8, easeInOut(launch.progress))", "y": "=lerp(68.5, 0, easeInOut(launch.progress))",
-          "w": "=lerp(88, 360, easeInOut(launch.progress))", "h": "=lerp(57, 240, easeInOut(launch.progress))",
+        { "type": "image", "src": "{game.box}", "fallback": "{sys.icon}", "fit": "contain",
+          // (from the selected cover's box: 72 x 54 at 1.42x around 188, 93)
+          "x": "=lerp(137, 8, easeInOut(launch.progress))", "y": "=lerp(54.5, 0, easeInOut(launch.progress))",
+          "w": "=lerp(102, 360, easeInOut(launch.progress))", "h": "=lerp(77, 240, easeInOut(launch.progress))",
           "radius": "=2 * (1 - launch.progress)", "placeholder": "=noPic" }
       ]
     }
