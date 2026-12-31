@@ -48,6 +48,12 @@ t0=$(date +%s); sh "$B/timeout" 1 sleep 5; rc=$?; t1=$(date +%s)
 # flock -o: the lock on a descriptor of its own, the command run without it
 sh "$B/flock" -o "$W/lock" sh -c 'echo ran > "$0"' "$W/ran"
 [ "$(cat "$W/ran" 2>/dev/null)" = ran ] && [ "$(asked)" = "flock 8" ] && ok || bad "flock -o: ran $(cat "$W/ran" 2>/dev/null), asked $(asked)"
+# flock -w: free, taken at once; held by another for good, given up after the seconds (-n tries, BusyBox has no -w)
+( exec 9> "$W/wlock"; sh "$B/flock" -w 2 9 ) && [ "$(asked)" = "flock -n 9" ] && ok || bad "flock -w on a free lock: asked $(asked)"
+flock "$W/wlock" sleep 5 & H=$!; sleep 0.3
+s0=$(date +%s); ( exec 9> "$W/wlock"; sh "$B/flock" -w 1 9 ); r=$?; s1=$(date +%s)
+[ $r = 1 ] && [ $((s1 - s0)) -ge 1 ] && [ $((s1 - s0)) -le 3 ] && ok || bad "flock -w on a held lock: exit $r after $((s1 - s0)) s"
+kill $H 2>/dev/null; wait $H 2>/dev/null
 # share up with no ksmbd.mountd (the Flip): SFTP alone with the share's name and password (it ran on to ksmbd.adduser,
 # "not found"); a guest login: nothing, said. Its paths moved under $W, ra-secrets and ssh stand-ins writing down what
 # they were asked
