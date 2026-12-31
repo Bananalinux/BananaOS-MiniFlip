@@ -25,7 +25,7 @@ printf 'ra_user=\nigdb_client_id=good-id\nigdb_client_secret=good-secret\n' > "$
 run() {
     BANANA_DATA="$OUT/data" BANANA_RUN="$OUT/run" BANANA_ROMS="$OUT/roms" BANANA_SYSTEMS="$OUT/systems.conf" \
     BANANA_SD2="$OUT/no-sd2" BANANA_ETC_SETTINGS="$OUT/etc-settings.conf" \
-    BANANA_SCRAPE_LIBRETRO="$U/libretro" BANANA_SCRAPE_META="$U/meta" BANANA_SCRAPE_IGDB="$U/igdb" \
+    BANANA_SCRAPE_LIBRETRO="${LR:-$U/libretro}" BANANA_SCRAPE_META="$U/meta" BANANA_SCRAPE_IGDB="$U/igdb" \
     BANANA_SCRAPE_IGDB_IMG="$U/img" BANANA_SCRAPE_TWITCH="$U/twitch/token" "$SCRAPE" "$@" 2>> "$OUT/scrape.err"
 }
 # the same, with the thumbnail site's listing gone (its root 404) and GitHub's repository serving the index and art
@@ -133,6 +133,14 @@ BANANA_BOARD=mmflip run --force
 rm -rf "$M"
 run --force
 [ -f "$M/label/$YP" ] || bad "7: elsewhere the title screen isn't fetched (the check above proves nothing)"
+
+# 8: the site lists the cover but answers 404 for the picture (its cache kept the outage's answers, #371): the
+# collection's GitHub repository's copy, as a game's Find box art does (the Flip's Fetch box art found none, 2026-12-31)
+rm -rf "$M" "$OUT/data/cache"; mkdir -p "$OUT/data/cache"; : > "$OUT/port.log"
+LR="$U/libretro404" BANANA_SCRAPE_LIBRETRO_GH="$U/gh_raw" BANANA_BOARD=mmflip run --force
+[ "$(colour "$M/box/$YP")" = r ] || bad "8: the site's 404 not followed by GitHub's copy: $(colour "$M/box/$YP")"
+grep -q 'GET /libretro/Nintendo - Game Boy Advance/Named_Boxarts/Yellow Planet (USA).png' "$OUT/port.log" &&
+    bad "8: the run asked /libretro (the check proves nothing)"
 
 [ $fail = 0 ] && echo "scrape-test: all passed" >&2
 exit $fail

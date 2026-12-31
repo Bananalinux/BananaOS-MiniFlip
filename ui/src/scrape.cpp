@@ -144,6 +144,19 @@ namespace
 		cu.cleanup(h);
 		return r;
 	}
+	// a libretro picture: the site's, else the same file in the collection's GitHub repository. The site's cache
+	// (Cloudflare) keeps "not found" for pictures asked while it was down (#371), up to a month, for each spelling of
+	// the address ("(" or "%28"): Fetch box art found none on the Flip though each game's Find box art did, 2026-12-31
+	std::string getPic(const std::string& url)
+	{
+		std::string d = get(url);
+		const std::string site = LIBRETRO_URL + "/";
+		size_t s = url.find('/', site.size());
+		if (!d.empty() || url.compare(0, site.size(), site) != 0 || s == std::string::npos) return d;
+		std::string repo = url.substr(site.size(), s - site.size());	// "Nintendo%20-%20Game%20Boy%20Advance"
+		for (size_t p; (p = repo.find("%20")) != std::string::npos;) repo.replace(p, 3, "_");
+		return get(LIBRETRO_GH + "/" + repo + "/master" + url.substr(s));
+	}
 
 	// ---- names ----------------------------------------------------------------------------------------------------
 	std::string lower(std::string s) { for (auto& c : s) c = (char)tolower((unsigned char)c); return s; }
@@ -1041,7 +1054,7 @@ int main(int argc, char** argv)
 				}
 				return j.ig.cover.empty() ? "" : get(j.ig.cover);
 			};
-			auto ask = [&](const std::string& src) { return src == "libretro" ? (j.box.empty() ? "" : get(j.box)) : src == "twilight" ? askTwilight() : askIgdb(); };
+			auto ask = [&](const std::string& src) { return src == "libretro" ? (j.box.empty() ? "" : getPic(j.box)) : src == "twilight" ? askTwilight() : askIgdb(); };
 			// the scrape's own pick (media/box): Box art from's order
 			std::vector<std::string> order = source == "twilight" ? std::vector<std::string>{ "twilight", "libretro" }
 				: source == "both" ? std::vector<std::string>{ "libretro", "twilight" }
@@ -1073,7 +1086,7 @@ int main(int argc, char** argv)
 			{
 				mkdir((j.dir + "/media").c_str(), 0755);
 				mkdir((j.dir + "/media/label").c_str(), 0755);
-				std::string d = get(j.title);
+				std::string d = getPic(j.title);
 				if (!d.empty()) savePicture(d, labelPath, 320);
 			}
 			std::string logoPath = j.dir + "/media/marquee/" + j.stem + ".png";
@@ -1081,7 +1094,7 @@ int main(int argc, char** argv)
 			{
 				mkdir((j.dir + "/media").c_str(), 0755);
 				mkdir((j.dir + "/media/marquee").c_str(), 0755);
-				std::string d = get(j.logo);
+				std::string d = getPic(j.logo);
 				if (!d.empty()) savePicture(d, logoPath, 320, true);
 			}
 			if (got) found++;

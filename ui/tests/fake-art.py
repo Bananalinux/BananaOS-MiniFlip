@@ -4,6 +4,7 @@
 #   /libretro/<System>/Named_Boxarts/        an index naming "Yellow Planet (USA).png"; that file a red PNG
 #   /libretro/<System>/Named_Titles/         an index naming "Yellow Planet (USA).png" (the title screen); that
 #                                            file a red PNG too
+#   /libretro404/...                         as /libretro/, but every picture 404 (the site's cache, 2026-12-31)
 #   /gh_api/...                              GitHub's tree API for the collection (#371): the GBA's folder trees,
 #                                            "Yellow Planet (USA).png" the box one; /gh_raw/... that picture
 #   /gh_api_dead/                            a tree API that answers for a repository but has no trees
@@ -46,6 +47,10 @@ class H(http.server.BaseHTTPRequestHandler):
         path = urllib.parse.unquote(urllib.parse.urlsplit(self.path).path)
         query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
         log('GET ' + path)
+        if path.startswith('/libretro404/'):
+            if path.endswith('.png'):
+                return self.send(404, b'')
+            path = '/libretro/' + path[len('/libretro404/'):]
         if path == '/libretro/':
             return self.send(200, b'<html>index</html>', 'text/html')
         if path.startswith('/libretro/') and path.endswith('/Named_Boxarts/'):
