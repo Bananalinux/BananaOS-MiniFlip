@@ -1333,6 +1333,33 @@ static void drawTimeLeft(Library& lib, const Menu& ui, Settings& settings)
 	settings.timeLeftPill((left + 59) / 60, x, y, room);
 }
 
+// The Flip's charging screen, after a start by the charger (flipd's "charging": the screen up 15 s, then off): the
+// bunch and a battery under it, a bar each 20 % of the level, the next bar blinking while it charges. No words, as
+// nothing of the language is loaded for it. Plugging the charger in started the whole system, which stayed on
+// (the user, 2026-12-31)
+static void drawCharging(uint32_t* px, int W, int H, const rnds::Bitmap& bunch, int level, bool blink)
+{
+	std::fill(px, px + (size_t)W * H, 0xff000000u);
+	auto box = [&](int x, int y, int w, int h, uint32_t c) { for (int r = y; r < y + h; r++) std::fill_n(px + (size_t)r * W + x, w, c); };
+	const int k = std::max(1, H / 140);	// (4 at the Flip's 560 lines: the 48 px bunch 192 px tall)
+	const int bw = bunch.w * k, bh = bunch.h * k, gap = 6 * k, cw = 38 * k, ch = 18 * k;
+	const int x0 = (W - bw) / 2, y0 = (H - bh - gap - ch) / 2;
+	for (int y = 0; y < bunch.h; y++)
+		for (int x = 0; x < bunch.w; x++)
+		{
+			const uint8_t* q = &bunch.px[((size_t)y * bunch.w + x) * 4];
+			if (q[3] >= 128) box(x0 + x * k, y0 + y * k, k, k, 0xff000000u | (uint32_t)q[0] << 16 | (uint32_t)q[1] << 8 | q[2]);
+		}
+	// the battery: an outline of one bunch pixel, its nub on the right, five bars of 6 inside
+	const uint32_t ink = 0xffe8e8e8u, green = 0xff7ae07au;
+	const int bx = (W - cw - 2 * k) / 2, by = y0 + bh + gap, lit = level < 0 ? 0 : std::min(5, level / 20);
+	box(bx, by, cw, ch, ink);
+	box(bx + k, by + k, cw - 2 * k, ch - 2 * k, 0xff000000u);
+	box(bx + cw, by + ch / 3, 2 * k, ch - 2 * (ch / 3), ink);
+	for (int i = 0; i < 5; i++)
+		if (i < lit || (i == lit && blink)) box(bx + 2 * k + i * 7 * k, by + 2 * k, 6 * k, ch - 4 * k, green);
+}
+
 static int runHeadless(const Options& o, Host& lib, const std::string& variant, const std::string& theme)
 {
 	SoftBackend be(o.w, o.h);
@@ -2143,6 +2170,15 @@ static int runHeadless(const Options& o, Host& lib, const std::string& variant, 
 			if (!save(0, o.headless + name + "-top.png") || !save(1, o.headless + name + "-bot.png")) return 1;
 			logf("splash %s at %.0f ms", name.c_str(), t);
 		}
+		else if (op == "charging")
+		{
+			// charging <name> <level>: the Flip's charging screen (its blinking bar lit)
+			std::string name; int level = -1;
+			cs >> name >> level;
+			drawCharging(be.canvas(0), o.w, o.h, stbLoad(o.banana + "/banana-48.png"), level, true);
+			if (!save(0, o.headless + name + "-top.png")) return 1;
+			logf("charging %s at %d%%", name.c_str(), level);
+		}
 		else if (op == "outro")
 		{
 			// outro <name> <ms>: the shutdown animation at that time
@@ -2844,6 +2880,35 @@ int main(int argc, char** argv)
 		early.handOver = true;
 		std::string err;
 		return early.open(o.top, err) ? 0 : 1;
+	}
+	// --charging: the Flip's charging screen (drawCharging) while flipd's state says "charging", then ended: flip-init goes
+	// on with the menu after power held, or holds while flipd powers off. Nothing else read or drawn
+	if (argc == 2 && !strcmp(argv[1], "--charging"))
+	{
+		signal(SIGUSR1, SIG_IGN);	// (flipd's notes go to banana-ui by name: a volume key's would have ended it)
+		signal(SIGUSR2, SIG_IGN);
+		Display disp;
+		std::string err;
+		for (int tries = 0; !disp.open(o.top, err); tries++)
+		{
+			if (tries >= 100) { logf("%s", err.c_str()); return 1; }
+			usleep(50000);
+		}
+		SoftBackend be(disp.width(), disp.height());
+		const rnds::Bitmap bunch = stbLoad(o.banana + "/banana-48.png");
+		const std::string power = envOr("BANANA_POWER_SUPPLY", "/sys/class/power_supply");
+		for (int n = 0;; n++)
+		{
+			std::string st;
+			std::ifstream("/run/banana/flipd-state") >> st;
+			if (st != "charging") return 0;
+			int level = -1;
+			std::ifstream lf(power + "/battery/capacity");
+			if (!(lf >> level)) level = -1;
+			drawCharging(be.canvas(0), be.width(), be.height(), bunch, level, n % 2 == 0);
+			showFrame(disp, be, -1);
+			usleep(500000);
+		}
 	}
 	for (int i = 1; i < argc; i++)
 	{

@@ -41,6 +41,22 @@ mkdir -p "$BANANA_ROMS/GBA"
     done
 ) &
 mark "flipd started"
+# a start by the charger: flipd's charging screen (its state "charging" from its first moment), drawn by the menu's
+# --charging until power is held (the system goes on) or flipd powers it off (held here, as below). Plugging the charger
+# in started the whole system, Wi-Fi and the menu, and it stayed on ("the device should not stay on while charging",
+# the user, 2026-12-31)
+i=0
+while [ ! -s /run/banana/flipd-state ] && [ $i -lt 20 ]; do sleep 0.1 2>/dev/null || sleep 1; i=$((i + 1)); done
+if grep -q '^charging' /run/banana/flipd-state 2>/dev/null; then
+    mark "charging screen"
+    /usr/bin/banana-ui --charging 2>> /data/banana/logs/banana-ui.log
+    # (the screen gone early, a crash: still flipd's to decide)
+    while grep -q '^charging' /run/banana/flipd-state 2>/dev/null; do sleep 1; done
+    if grep -q '^powering-off' /run/banana/flipd-state 2>/dev/null; then
+        while :; do sleep 3600; done
+    fi
+    mark "started from the charging screen"
+fi
 (
     # Wi-Fi: the driver from the card (the stock firmware has none of its own for this chip), then the network when
     # there is one to join and Settings didn't switch it off. The chip itself is powered by the wifi script's up (the
@@ -48,7 +64,15 @@ mark "flipd started"
     # (its words and what came of it logged: the first Banana-only card had no Wi-Fi and an empty network.log, the
     # insmod's error thrown away, 2026-12-24)
     echo "network: $(date '+%F %T')"
-    grep -q '^8188fu ' /proc/modules || insmod /.banana/lib/modules/8188fu.ko >&2 || echo "network: insmod failed: $?"
+    # (with its power saving on: Realtek's rtw_power_mgnt 1, the radio asleep between the access point's beacons, and
+    # rtw_ips_mode 1, the chip off while it isn't joined to a network. The Wi-Fi interface up drew 0.11 W of a game's
+    # 1.5 W, PHASE2. A driver that takes neither is loaded as it was)
+    if ! grep -q '^8188fu ' /proc/modules; then
+        insmod /.banana/lib/modules/8188fu.ko rtw_power_mgnt=1 rtw_ips_mode=1 >&2 ||
+            insmod /.banana/lib/modules/8188fu.ko >&2 || echo "network: insmod failed: $?"
+    fi
+    P=/sys/module/8188fu/parameters
+    echo "network: power saving: rtw_power_mgnt $(cat $P/rtw_power_mgnt 2>/dev/null), rtw_ips_mode $(cat $P/rtw_ips_mode 2>/dev/null)"
     echo "network: driver $(grep -c '^8188fu ' /proc/modules), interfaces: $(ls /sys/class/net | tr '\n' ' ')"
     for d in /sys/bus/usb/devices/*; do [ -f "$d/idVendor" ] && echo "network: usb $(cat "$d/idVendor"):$(cat "$d/idProduct") $(cat "$d/product" 2>/dev/null)"; done
     if [ -f /data/banana/wifi.conf ] && ! grep -q '^ *wifi *= *off' /data/banana/settings.conf 2>/dev/null; then

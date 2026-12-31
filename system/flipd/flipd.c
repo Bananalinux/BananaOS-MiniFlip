@@ -1,10 +1,18 @@
 /* flipd: the Miyoo Mini Flip's system service, what bananad is on the RG DS, for this board alone (the board mmflip)
  *
- * - the power button: a tap sleeps or wakes, a hold (power_long_ms, 2 s) saves the game and shuts down
+ * - the power button: a tap sleeps, a press wakes (any button too, the lid open), a hold (power_long_ms, 2 s) saves the game and shuts down; the game
+ *   starts again from there at the next start (banana/resume-boot, as bananad's Power off after sleeping leaves it)
  * - the lid: closing it sleeps (Settings > Closing the lid: Sleeps), or only darkens the screen (Does nothing);
  *   opening it wakes
  * - left alone: the screen dimmed (dim_minutes, to dim_percent of its level), then asleep (autosleep_minutes)
  * - asleep this long (poweroff_after_sleep_minutes): the game's automatic state saved, the handheld off
+ * - asleep: Wi-Fi down and its chip off (the wifi script's down), up again on waking if it was up
+ * - started by the charger being plugged in (off until then): the charging screen (flip-init has the menu draw it) for
+ *   15 s, then off again, charging; power held starts the handheld, a tap, the lid closed or the charger out turns it
+ *   off at once. Plugging the charger in started the whole system, and it stayed on ("the device should not stay on
+ *   while charging", the user, 2026-12-31). The same steps as Onion's charging screen on its AXP223 models
+ * - the battery's level, voltage and current once a minute in banana/logs/battery.log, awake or asleep, in a game or
+ *   not: what a game and a night asleep really cost (a tester: 46 % in an hour's play, 10 % in half an hour asleep)
  * - the backlight: the level BananaFront keeps (<BananaFront's data>/brightness, 5-100) applied at start and on SIGHUP
  *   (Settings > Brightness writes it, then signals)
  * - Settings > Sleep: /run/banana/sleep-now and SIGHUP, as bananad takes it; Shut down: /run/banana/poweroff-now
@@ -30,7 +38,8 @@
  *   FLIPD_STOP (the programs stopped while asleep), FLIPD_GAME (the game's program, asked to save before off),
  *   FLIPD_MENU (the menu's program, told of a volume key),
  *   FLIPD_POWEROFF (the command), FLIPD_MINUTE (seconds in a minute), FLIPD_AXP (the AXP223: an I2C bus, or a file of
- *   its 256 registers for the tests), FLIPD_POWER (where the battery's files go)
+ *   its 256 registers for the tests), FLIPD_POWER (where the battery's files go), FLIPD_DATA (the card's banana
+ *   folder: resume-boot, logs/battery.log), FLIPD_WIFI (the wifi script), FLIPD_NET (wlan0's folder: Wi-Fi is up)
  */
 #define _GNU_SOURCE
 #include <ctype.h>
@@ -59,7 +68,8 @@ static const char *env(const char *name, const char *def)
 	return v && *v ? v : def;
 }
 
-static const char *CONF, *RUN, *BFDATA, *PWM, *CPUFREQ, *BUTTONS, *LID, *HALL, *STOP, *GAME, *MENU, *POWEROFF, *AXP, *POWER;
+static const char *CONF, *RUN, *BFDATA, *PWM, *CPUFREQ, *BUTTONS, *LID, *HALL, *STOP, *GAME, *MENU, *POWEROFF, *AXP, *POWER,
+	*DATA, *WIFI, *NET;
 static double MINUTE = 60;
 
 static struct {
@@ -118,11 +128,9 @@ static void trim(char *s)
 }
 
 /* the defaults are the RG DS's (etc/banana/bananad.conf); the file has what Settings changed */
-static void load_conf(void)
+static void read_conf(const char *path)
 {
-	cfg.autosleep_min = 10; cfg.dim_min = 2; cfg.poweroff_after_min = 0;
-	cfg.dim_pct = 30; cfg.lid_sleep = 1; cfg.power_long_ms = 2000; cfg.battery_off_pct = 0;
-	FILE *f = fopen(CONF, "r");
+	FILE *f = fopen(path, "r");
 	if (!f) return;
 	char ln[256];
 	while (fgets(ln, sizeof ln, f)) {
@@ -140,6 +148,15 @@ static void load_conf(void)
 		else if (!strcmp(k, "battery_shutdown_percent")) cfg.battery_off_pct = atoi(v);
 	}
 	fclose(f);
+}
+/* the Flip's defaults (/etc/banana/bananad.conf, the board's: what Settings shows for a key the card hasn't set),
+ * then the card's own lines over them */
+static void load_conf(void)
+{
+	cfg.autosleep_min = 10; cfg.dim_min = 2; cfg.poweroff_after_min = 30;
+	cfg.dim_pct = 30; cfg.lid_sleep = 1; cfg.power_long_ms = 2000; cfg.battery_off_pct = 0;
+	read_conf(env("FLIPD_CONF_DEFAULTS", "/etc/banana/bananad.conf"));
+	read_conf(CONF);
 	if (cfg.power_long_ms < 300) cfg.power_long_ms = 300;
 }
 
@@ -248,8 +265,25 @@ static void grab(int on)
 		say("buttons %s: %s", on ? "held" : "let go", strerror(errno));	/* (ENOTTY, EINVAL: the tests' FIFO) */
 }
 
-enum { AWAKE, DIMMED, ASLEEP };
+/* cmd arg in the background, not waited for (the wifi script takes seconds): its own child, so nothing is left for
+ * flipd to reap */
+static void run_bg(const char *cmd, const char *arg)
+{
+	pid_t c = fork();
+	if (c == 0) {
+		if (fork() == 0) {
+			setsid();
+			execl(cmd, cmd, arg, (char *)NULL);
+			_exit(127);
+		}
+		_exit(0);
+	}
+	if (c > 0) waitpid(c, NULL, 0);
+}
+
+enum { AWAKE, DIMMED, ASLEEP, CHARGING };	/* CHARGING: started by the charger, the charging screen up */
 static int state = AWAKE, lid_dark;	/* lid_dark: the lid closed with Closing the lid on Does nothing */
+static int wifi_slept;	/* Wi-Fi was up when it went to sleep: up again on waking */
 static double active_at, asleep_at;
 
 static void show(void)
@@ -282,6 +316,9 @@ static void go_sleep(const char *why)
 	grab(1);
 	signal_named(STOP, SIGSTOP);
 	clock_low(1);
+	/* Wi-Fi down and its chip off: up, it kept drawing through the night (PHASE2: the interface alone 0.11 W of the
+	 * 1.3 W asleep; the stock kernel has no suspend to take the rest) */
+	if (access(NET, F_OK) == 0) { wifi_slept = 1; run_bg(WIFI, "down"); }
 	mark("asleep");
 }
 
@@ -296,6 +333,7 @@ static void wake(const char *why)
 	clock_low(0);
 	grab(0);
 	signal_named(STOP, SIGCONT);
+	if (wifi_slept) { wifi_slept = 0; run_bg(WIFI, "up"); }
 	state = AWAKE;
 	active_at = mono();
 	show();
@@ -324,8 +362,11 @@ static void game_rom(pid_t pid, char *out, size_t n)
 
 static int powered_off;	/* (the command run: nothing put back on the way out) */
 
-/* off: the game saved first (SIGUSR1: BananaFront's automatic state, as bananad's Power off after sleeping asks;
- * SIGTERM: its save file, as quitting writes it), then the menu's shutdown animation when awake, then the command */
+/* off: the game saved first (SIGUSR1: BananaFront's automatic state and its save file, as bananad's Power off after
+ * sleeping asks; SIGTERM: its save file, as quitting writes it), then the menu's shutdown animation when awake, then the
+ * command. After SIGUSR1 the card's banana/resume-boot names the game, and the menu starts it again from that state at
+ * the next start, as it does after bananad's power-off on the RG DS. It was written to /run, which the power-off
+ * empties: a game powered off never came back ("I never saw any save other than the save states I made", a tester) */
 static void power_off(const char *why, int sig)
 {
 	say("powering off (%s)", why);
@@ -335,18 +376,27 @@ static void power_off(const char *why, int sig)
 	signal_named(STOP, SIGCONT);
 	pid_t game = find_named(GAME);
 	if (game) {
-		if (sig == SIGUSR1) {
-			char rom[4096], p[512];
-			game_rom(game, rom, sizeof rom);
-			snprintf(p, sizeof p, "%s/resume-once", RUN);
-			FILE *f = fopen(p, "w");
-			if (f && *rom) fprintf(f, "%s\n", rom);
-			if (f) fclose(f);
-		}
+		char rom[4096];
+		game_rom(game, rom, sizeof rom);
 		kill(game, sig);
 		for (int i = 0; i < 100 && kill(game, 0) == 0; i++) {
 			usleep(100000);
 			while (waitpid(-1, NULL, WNOHANG) > 0) {}
+		}
+		/* (only once it has quit, its state written: one still running after 10 s may not have) */
+		if (sig == SIGUSR1 && *rom && kill(game, 0) != 0) {
+			char p[600], t[610];
+			snprintf(p, sizeof p, "%s/resume-boot", DATA);
+			snprintf(t, sizeof t, "%s.new", p);
+			FILE *f = fopen(t, "w");
+			if (f) {
+				fprintf(f, "rom=%s\nemulator=bananafront\n", rom);
+				fflush(f);
+				fsync(fileno(f));
+				fclose(f);
+				rename(t, p);
+				say("%s saved: it starts again at the next start", rom);
+			}
 		}
 	}
 	/* the menu: SIGTERM, as rcK sends it on the RG DS, so it plays its shutdown animation and ends; waited for (the
@@ -428,6 +478,29 @@ static void battery_read(void)
 	put_file(usb, "online", plugged ? "1\n" : "0\n");
 }
 
+/* a line a minute in banana/logs/battery.log: the time, awake / asleep, in a game or the menu, the level, the voltage
+ * and the battery's current (0x7C/0x7D, 12 bits of 1 mA, the mainline axp20x_adc's scale, as research's axpread reads
+ * it; 0 on the charger). Kept under 256 KB (about two weeks): the older half in battery.1.log */
+static void battery_log(void)
+{
+	int dh = axp(0x7C), dl = axp(0x7D);
+	if (dh < 0 || dl < 0) return;
+	char p[600], old[610], when[32];
+	snprintf(p, sizeof p, "%s/logs/battery.log", DATA);
+	struct stat st;
+	if (stat(p, &st) == 0 && st.st_size > 128 * 1024) {
+		snprintf(old, sizeof old, "%s/logs/battery.1.log", DATA);
+		rename(p, old);
+	}
+	FILE *f = fopen(p, "a");
+	if (!f) return;
+	time_t t = time(NULL);
+	strftime(when, sizeof when, "%Y-%m-%d %H:%M", localtime(&t));
+	fprintf(f, "%s %s %s %d%% %d mV %d mA%s\n", when, state == ASLEEP ? "asleep" : "awake", find_named(GAME) ? "game" : "menu",
+		battery_pct, battery_mv, (dh << 4) | (dl & 0x0F), plugged ? " charger" : "");
+	fclose(f);
+}
+
 /* on the battery at the shutdown level, or under 3.3 V with no level known: low. Low for a minute (not a load spike
  * at a game's start): 1 */
 static int battery_empty(double now)
@@ -451,7 +524,8 @@ static void lid_changed(void)
 	if (closed == lid_was_closed) return;
 	lid_was_closed = closed;
 	if (closed) {
-		if (cfg.lid_sleep) go_sleep("lid");
+		if (state == CHARGING) power_off("lid closed on the charging screen", SIGTERM);
+		else if (cfg.lid_sleep) go_sleep("lid");
 		else if (!lid_dark) { lid_dark = 1; show(); say("lid closed: screen off"); }
 	} else {
 		if (lid_dark) { lid_dark = 0; say("lid open"); }
@@ -461,6 +535,7 @@ static void lid_changed(void)
 }
 
 static double power_down_at = -1;
+static int woke_on_press;	/* the power press that woke it: its release sleeps nothing */
 
 /* a volume key in the menu: the level 5 up or down, as BananaFront steps it (default 75, its own), and banana-ui told */
 static void volume_key(int up)
@@ -488,15 +563,27 @@ static void button(const struct input_event *ev)
 	}
 	if (ev->value == 2) return;	/* (the polled driver's autorepeat) */
 	if (ev->code == KEY_POWER) {
-		if (ev->value == 1) power_down_at = mono();
-		else if (power_down_at >= 0) {
+		/* (each in the log: no tap ever slept or woke the Flip, only the lid and a hold, and what the polled driver
+		 * sends for a tap is still to be seen, 2026-12-31) */
+		say("power %s", ev->value ? "down" : "up");
+		if (ev->value == 1) {
+			power_down_at = mono();
+			/* asleep: awake at the press, not its release (a tap's release never woke it, "the screen turned off and
+			 * doesn't turn on again", the user, 2026-12-31); held on, it still shuts down */
+			if (state == ASLEEP) { wake("power"); woke_on_press = 1; }
+		} else if (power_down_at >= 0) {
 			power_down_at = -1;
-			if (state == ASLEEP) wake("power");
+			if (woke_on_press) woke_on_press = 0;
+			else if (state == CHARGING) power_off("power on the charging screen", SIGTERM);
+			else if (state == ASLEEP) wake("power");
 			else go_sleep("power");
 		}
 		return;
 	}
-	if (state != ASLEEP) wake("button");	/* (asleep: only power or the lid wakes it, not a press in a pocket) */
+	/* asleep with the lid open (it slept by itself, or by power): any button wakes it, the press flipd's alone (held). The
+	 * screen went off in a game left alone and nothing but the lid brought it back (the user, 2026-12-31). The lid
+	 * closed: the buttons are inside it, a press in a pocket wakes nothing */
+	if (state != ASLEEP || !lid_was_closed) wake("button");
 }
 
 static int open_input(const char *path)
@@ -521,6 +608,9 @@ int main(void)
 	MENU = env("FLIPD_MENU", "banana-ui");
 	POWEROFF = env("FLIPD_POWEROFF", "poweroff");
 	AXP = env("FLIPD_AXP", "/dev/i2c-1");
+	DATA = env("FLIPD_DATA", "/data/banana");
+	WIFI = env("FLIPD_WIFI", "/usr/libexec/banana/wifi");
+	NET = env("FLIPD_NET", "/sys/class/net/wlan0");
 	MINUTE = atof(env("FLIPD_MINUTE", "60"));
 	if (MINUTE <= 0) MINUTE = 60;
 
@@ -555,10 +645,19 @@ int main(void)
 		snprintf(d, sizeof d, "%s/brightness", BFDATA);
 		if (access(d, F_OK) != 0) write_int(d, level_found);
 	}
+	/* the start's cause, the AXP223's 0x00: bit 0 set when the charger (ACIN/VBUS) started it, not the power key (the
+	 * axp20x family's datasheets). Only the first flipd of a start: flip-init starts it again if it ends */
+	snprintf(p, sizeof p, "%s/flipd-started", RUN);
+	if (axp_fd >= 0 && access(p, F_OK) != 0) {
+		int r0 = axp(0x00);
+		say("power input 0x%02x at start", r0);
+		if (r0 >= 0 && (r0 & 0x01) && (r0 & 0xA0)) { state = CHARGING; say("started by the charger: the charging screen"); }
+	}
+	write_int(p, 1);
 	active_at = mono();
 	show();
-	mark("awake");
-	double next_battery = 0;
+	mark(state == CHARGING ? "charging" : "awake");
+	double next_battery = 0, next_log = 0;
 	say("started: sleep %.0f min, dim %.0f min to %d%%, lid %s, off after %.0f min asleep, level %d", cfg.autosleep_min,
 		cfg.dim_min, cfg.dim_pct, cfg.lid_sleep ? "sleeps" : "darkens", cfg.poweroff_after_min, level_now());
 
@@ -583,20 +682,39 @@ int main(void)
 		if (axp_fd >= 0) {
 			if (now >= next_battery) {
 				battery_read();
-				next_battery = now + (state == ASLEEP ? MINUTE : MINUTE / 12);
+				/* (every second on the charging screen: off soon after the charger comes out) */
+				next_battery = now + (state == ASLEEP ? MINUTE : state == CHARGING ? MINUTE / 60 : MINUTE / 12);
+				if (state == CHARGING && !plugged) { power_off("the charger out on the charging screen", SIGTERM); break; }
 				if (battery_empty(now)) { power_off("battery empty", SIGUSR1); break; }
 				/* Power off after sleeping counts the time asleep on the battery alone (Settings: "not while
 				 * charging") */
 				if (state == ASLEEP && plugged) asleep_at = now;
 			}
+			if (now >= next_log) { battery_log(); next_log = now + MINUTE; }
 			if (next_battery < next) next = next_battery;
+			if (next_log < next) next = next_log;
 		}
 		if (power_down_at >= 0) {
 			double at = power_down_at + cfg.power_long_ms / 1000.0;
-			if (now >= at) { power_off("power held", SIGTERM); break; }
+			/* (the automatic state too, and the game back at the next start: a save file alone kept only what the
+			 * game itself had saved) */
+			if (now >= at && state == CHARGING) {
+				power_down_at = -1;
+				state = AWAKE;
+				active_at = now;
+				mark("awake");
+				say("power held on the charging screen: starting");
+				continue;
+			}
+			if (now >= at) { power_off("power held", SIGUSR1); break; }
 			if (at < next) next = at;
 		}
-		if (state != ASLEEP && !lid_dark) {
+		if (state == CHARGING) {
+			/* 15 s from the start or the last button, as Onion's screen stays: off, charging still */
+			double at = active_at + MINUTE / 4;
+			if (now >= at) { power_off("the charging screen left alone", SIGTERM); break; }
+			if (at < next) next = at;
+		} else if (state != ASLEEP && !lid_dark) {
 			if (cfg.autosleep_min > 0) {
 				double at = active_at + cfg.autosleep_min * MINUTE;
 				if (now >= at) { go_sleep("idle"); continue; }

@@ -74,7 +74,7 @@ The first start plays the welcome animation and asks a few questions (language, 
 | START | Settings |
 | Volume keys | The volume, with a pop-up |
 | Power, a short press | Sleep (closing the lid does the same) |
-| Power, held | Shut down; a running game is saved first |
+| Power, held | Shut down; a running game is saved and starts again where you left it |
 
 <a id="tour"></a>
 <img src="docs/img/readme-flip/h-tour.png" width="100%" alt="">
@@ -122,7 +122,7 @@ Settings › Games › Game Boy Advance picks the emulator and sets the rest for
 - **Colour correction:** the GBA's darker, warmer screen colours, or the emulator's own.
 - **Swap A and B, swap X and Y.**
 
-Saves go in `saves/gba` on the card. When the Flip powers itself off after sleeping, the game is saved first and picks up from there the next time.
+Saves go in `saves/gba` on the card. When the Flip shuts down with a game running (power held, or after sleeping a while), it saves a state of the game first, and the next start goes straight back into it where you left it. Your own save states are separate and stay as they are.
 
 <a id="hardware"></a>
 <img src="docs/img/readme-flip/h-hardware.png" width="100%" alt="">
@@ -130,9 +130,10 @@ Saves go in `saves/gba` on the card. When the Flip powers itself off after sleep
 ## Built for the Flip
 
 - **The lid:** closing it sleeps, opening it wakes, in a game or in the menu.
-- **Sleep:** the game is paused, the screen goes off and the processor slows down. Settings › Sleep & power can power the Flip off after it has slept a while.
-- **Power button:** a short press sleeps; held, the Flip saves the game, plays its closing animation and shuts down.
+- **Sleep:** the game is paused, the screen and Wi-Fi go off and the processor slows down. The Flip can't sleep as deeply as a phone, so after 30 minutes asleep on the battery it saves the game and shuts down; Settings › Sleep & power changes the time or turns it off.
+- **Power button:** a short press sleeps, and pressing it again wakes. Asleep with the lid open, any button wakes it too. Held, the Flip saves the game, plays its closing animation and shuts down.
 - **Battery:** the level comes from the Flip's power chip, and the menu shows when it's charging or low.
+- **Charging while off:** plugging in the charger shows the charging screen for 15 seconds, then the Flip turns off again and keeps charging. Hold power on that screen to start it instead.
 
 <a id="status"></a>
 <img src="docs/img/readme-flip/h-status.png" width="100%" alt="">
