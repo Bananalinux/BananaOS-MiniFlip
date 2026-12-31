@@ -51,6 +51,7 @@
 #include <unistd.h>
 #include <vector>
 #include <ctime>
+#include "board.h"
 #include "boxart_pick.h"
 #include "json.h"
 #include "pbp.h"
@@ -899,6 +900,9 @@ int main(int argc, char** argv)
 			if (!ln.empty() && ln != roms) roots.push_back(ln);
 		}
 	}
+	// the Miyoo Mini Flip: the box art alone, as a game's Find box art fetches it (its shelf shows the box only). The title
+	// screens fetched too showed where a game had no box, and the user saw "artworks", not the game's box (2026-12-31)
+	const bool boxOnly = banana::detectBoard() == "mmflip";
 	for (auto& sys : systems(conf))
 	{
 		auto lr = LIBRETRO.find(sys.id);
@@ -920,7 +924,7 @@ int main(int argc, char** argv)
 		status("running 0 " + std::to_string(total + count) + " " + sys.name + "|the list of covers");
 		// the collection's names, to match ours against (the site's listing, else its GitHub repository's index), and
 		// the games' logos (a layout theme's "marquee"; a DS game shows its own icon instead)
-		LibretroIndex li = libretroIndex(lr->second, sys.id != "nds");
+		LibretroIndex li = libretroIndex(lr->second, sys.id != "nds" && !boxOnly);
 		std::string base = li.picBase;
 		std::vector<std::string> boxes = li.boxes, titles = li.titles, logos = li.logos;
 		if (!li.ok) indexFailed = true;
@@ -1065,7 +1069,7 @@ int main(int argc, char** argv)
 				mkdir((j.dir + "/media/" + banana::boxart::mediaKind(src)).c_str(), 0755);
 				savePicture(dd, p, 512);
 			}
-			if (!j.title.empty() && (force || (access(labelPath.c_str(), F_OK) != 0 && access(labelPng.c_str(), F_OK) != 0)))
+			if (!boxOnly && !j.title.empty() && (force || (access(labelPath.c_str(), F_OK) != 0 && access(labelPng.c_str(), F_OK) != 0)))
 			{
 				mkdir((j.dir + "/media").c_str(), 0755);
 				mkdir((j.dir + "/media/label").c_str(), 0755);
@@ -1073,7 +1077,7 @@ int main(int argc, char** argv)
 				if (!d.empty()) savePicture(d, labelPath, 320);
 			}
 			std::string logoPath = j.dir + "/media/marquee/" + j.stem + ".png";
-			if (!j.logo.empty() && (force || access(logoPath.c_str(), F_OK) != 0))
+			if (!boxOnly && !j.logo.empty() && (force || access(logoPath.c_str(), F_OK) != 0))
 			{
 				mkdir((j.dir + "/media").c_str(), 0755);
 				mkdir((j.dir + "/media/marquee").c_str(), 0755);

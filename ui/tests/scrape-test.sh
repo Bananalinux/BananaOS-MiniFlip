@@ -124,5 +124,15 @@ GH_API="$U/nothing" ghrun --force
 r=$(GH_API="$U/nothing" ghrun --search gba "Yellow")
 [ "$r" = "ERROR no connection" ] || bad "6: a search with no connection said \"$r\""
 
+# 7: the Miyoo Mini Flip: the box art alone, as a game's Find box art fetches it, no title screen (which showed on its
+# shelf for a game with no box, "artworks" to the user, 2026-12-31). Elsewhere the title screen too
+rm -rf "$M" "$OUT/data/cache"; mkdir -p "$OUT/data/cache"
+BANANA_BOARD=mmflip run --force
+[ "$(colour "$M/box/$YP")" = r ] || bad "7: the Flip's scrape didn't fetch the box art: $(colour "$M/box/$YP")"
+[ -e "$M/label" ] && bad "7: the Flip's scrape fetched title screens"
+rm -rf "$M"
+run --force
+[ -f "$M/label/$YP" ] || bad "7: elsewhere the title screen isn't fetched (the check above proves nothing)"
+
 [ $fail = 0 ] && echo "scrape-test: all passed" >&2
 exit $fail

@@ -2,7 +2,8 @@
 # Stand-ins for the box art servers in tests/scrape-test.sh: fake-art.py <port-file>. On 127.0.0.1 (a free port,
 # written to <port-file>):
 #   /libretro/<System>/Named_Boxarts/        an index naming "Yellow Planet (USA).png"; that file a red PNG
-#   /libretro/<System>/Named_Titles/         an empty index
+#   /libretro/<System>/Named_Titles/         an index naming "Yellow Planet (USA).png" (the title screen); that
+#                                            file a red PNG too
 #   /gh_api/...                              GitHub's tree API for the collection (#371): the GBA's folder trees,
 #                                            "Yellow Planet (USA).png" the box one; /gh_raw/... that picture
 #   /gh_api_dead/                            a tree API that answers for a repository but has no trees
@@ -50,8 +51,8 @@ class H(http.server.BaseHTTPRequestHandler):
         if path.startswith('/libretro/') and path.endswith('/Named_Boxarts/'):
             return self.send(200, b'<a href="Yellow%20Planet%20%28USA%29.png">x</a>\n<a href="../">up</a>', 'text/html')
         if path.startswith('/libretro/') and path.endswith('/Named_Titles/'):
-            return self.send(200, b'<html></html>', 'text/html')
-        if path.startswith('/libretro/') and path.endswith('/Named_Boxarts/Yellow Planet (USA).png'):
+            return self.send(200, b'<a href="Yellow%20Planet%20%28USA%29.png">x</a>\n<a href="../">up</a>', 'text/html')
+        if path.startswith('/libretro/') and path.endswith(('/Named_Boxarts/Yellow Planet (USA).png', '/Named_Titles/Yellow Planet (USA).png')):
             return self.send(200, RED, 'image/png')
         # (as GitHub: the bare owner path is no API address and answers 404; a repository answers)
         if path in ('/gh_api/Nintendo_-_Nintendo_DS', '/gh_api_dead/Nintendo_-_Nintendo_DS'):
