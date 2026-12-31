@@ -15,6 +15,11 @@
 #   WIFI_KO        the Wi-Fi chip's driver, 8188fu.ko, for the stock kernel (optional: no Wi-Fi without it)
 #   SFTPSERVER     gesftpserver (sftpserver 2, as Buildroot builds it for the RG DS: --enable-daemon, Banana's patch)
 #   UNSHARE        unshare.c (here) built: the SFTP sessions' mount namespace (both optional: no file sharing without)
+#   SCRAPE         banana-scrape, built for the Flip (make -C ui banana-scrape with its compilers)
+#   LIBCURL        libcurl.so.4 for the Flip, with TLS (Mbed TLS) and its CA bundle at
+#                  /usr/share/banana/ca-certificates.crt (configure --with-ca-bundle): the stock firmware has no curl
+#   CACERT         the CA certificates as one PEM file (Mozilla's, as a distribution's ca-certificates.crt)
+#                  (the three optional together: no box art without; "it doesn't work", a tester, 2026-12-30)
 # For a card to develop on (optional; written into <out>/banana, the card's own folder, not into the zip):
 #   DEV_KEY        a public key that may log in as root over SSH (SSH switched on)
 #   DEV_WIFI       a wpa_supplicant network block for banana/wifi.conf
@@ -44,6 +49,14 @@ tree() {
     done
 }
 
+# box art (Find box art): the helper, the libcurl it opens and the certificates its HTTPS checks against
+if [ -n "$SCRAPE" ] && [ -n "$LIBCURL" ] && [ -n "$CACERT" ]; then
+    mkdir -p "$S/usr/bin" "$S/usr/lib" "$S/usr/share/banana"
+    cp "$SCRAPE" "$S/usr/bin/banana-scrape"; cp "$LIBCURL" "$S/usr/lib/libcurl.so.4"
+    cp "$CACERT" "$S/usr/share/banana/ca-certificates.crt"
+else
+    echo "make-card.sh: no SCRAPE, LIBCURL and CACERT: a card without box art" >&2
+fi
 # the hook the stock firmware runs
 text "$HERE/runtime.sh" "$OUT/.tmp_update/runtime.sh"
 # the programs
