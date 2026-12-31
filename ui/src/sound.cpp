@@ -12,6 +12,7 @@
 #include <cstddef>
 #include <cstdlib>
 #include <dlfcn.h>
+#include <unistd.h>
 #include <sys/stat.h>
 #endif
 
@@ -372,7 +373,10 @@ namespace banana
 		// played out. Its channel's queue (64 KB, 512 ms) is kept at 30 ms at most, filled 10 ms at a time, so a new sound
 		// cuts in on the one playing as soon as it's asked (a held direction scrolls fast).
 		// The level is BananaFront's (<BANANAFRONT_DATA>/volume, 0-100, Settings > Volume's), in its dB: 100 is -8 dB, each
-		// step 0.32 dB down to -40 at 1, 0 is -60 (the Flip's speaker distorts at 0 dB, heard on the device)
+		// step 0.32 dB down to -40 at 1, 0 is -60 (the Flip's speaker distorts at 0 dB, heard on the device). At 0 no sound
+		// is played at all: -60 dB could still be heard (a tester, 2026-12-30).
+		// Switched on and off at -60 dB, the level set once the device runs and dropped before it stops: at the level, the
+		// speaker popped as the menu took MI AO from a game and gave it back (a tester: "a pop starting or exiting games")
 		const auto QUIET = std::chrono::seconds(5);
 		const size_t BLOCK = MIAO_RATE / 100, MOST = 3 * BLOCK;
 		MiAo mi;
@@ -380,16 +384,17 @@ namespace banana
 		const char* bfd = getenv("BANANAFRONT_DATA");
 		const std::string volFile = std::string(bfd && *bfd ? bfd : "/data/bananafront") + "/volume";
 		long long volSeen = -1;
+		int level = 75;
 		auto volume = [&](bool force)
 		{
 			struct stat st;
 			long long id = stat(volFile.c_str(), &st) ? 0 : (long long)st.st_mtim.tv_sec * 1000000000LL + st.st_mtim.tv_nsec + st.st_size;
 			if (!force && id == volSeen) return;
 			volSeen = id;
-			int level = 75;
+			level = 75;
 			if (FILE* f = fopen(volFile.c_str(), "r")) { if (fscanf(f, "%d", &level) != 1) level = 75; fclose(f); }
 			level = std::max(0, std::min(100, level));
-			mi.SetVolume(0, level == 0 ? -60 : -40 + level * 32 / 100);
+			if (on) mi.SetVolume(0, level == 0 ? -60 : -40 + level * 32 / 100);
 		};
 		auto openDev = [&]
 		{
@@ -407,11 +412,20 @@ namespace banana
 				mi.Disable(0);
 				return false;
 			}
+			// (at the least while it starts: 10 ms of silence queued, then the level)
+			mi.SetVolume(0, -60);
+			std::vector<int16_t> quiet(MIAO_RATE / 50, 0);
+			union { MiFrame f; unsigned char pad[256]; } q;
+			memset(&q, 0, sizeof q);
+			q.f.eSoundmode = 1;
+			q.f.apVirAddr[0] = quiet.data();
+			q.f.u32Len = (unsigned)(quiet.size() * 2);
+			mi.SendFrame(0, 0, &q.f, -1);
 			on = true;
 			volume(true);
 			return true;
 		};
-		auto closeDev = [&] { if (on) { mi.DisableChn(0, 0); mi.Disable(0); on = false; } };
+		auto closeDev = [&] { if (on) { mi.SetVolume(0, -60); usleep(10000); mi.DisableChn(0, 0); mi.Disable(0); on = false; } };
 		auto inQueue = [&]() -> size_t
 		{
 			union { MiChnState s; unsigned char pad[64]; } u;
@@ -456,8 +470,9 @@ namespace banana
 			auto now = std::chrono::steady_clock::now();
 			if (next)
 			{
-				if (!openDev()) continue;
 				volume(false);	// (Settings > Volume changed since: the file's new level)
+				if (level == 0) continue;	// (silent: not even opened)
+				if (!openDev()) continue;
 				if (closeAfter && cur) { under = cur; underAt = at; }
 				else under = nullptr;
 				cur = std::move(next);

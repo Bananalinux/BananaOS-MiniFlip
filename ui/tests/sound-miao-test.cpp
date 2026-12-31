@@ -2,7 +2,8 @@
 // the device's MI AO libraries (tests/fake-miao). The Flip's menu was silent: banana-ui was built there with no sound
 // output at all. Checks: MI AO opened at 32 kHz stereo on the first sound, the level from BananaFront's volume file in
 // its dB, the clip sent whole (resampled, scaled by nothing), a changed level heard at the next sound, closed when a
-// game starts (release) and after the quiet seconds.
+// game starts (release) and after the quiet seconds; switched on and off at -60 dB (a pop as a game started and
+// ended, a tester), and nothing at all at volume 0 (-60 dB could still be heard).
 //   make -C ui tests/sound-miao-test && ui/tests/sound-miao-test    (from ui/: it finds tests/fake-miao)
 #include "../src/sound.h"
 #include "../rnds/RndsUI.h"
@@ -78,8 +79,11 @@ int main()
 	check(log.find("enable_chn") != std::string::npos, "opened on the first sound");
 	check(log.find("attr rate 32000 channels 2") != std::string::npos, "32 kHz stereo (u32ChnCnt 2)");
 	check(log.find("volume -24") != std::string::npos, "the level 50 from BananaFront's file: -24 dB");
+	check(log.find("volume -60") < log.find("send"), "at -60 dB as it starts");
+	check(log.find("volume -60") < log.find("volume -24"), "the level only once it runs");
 	long b = sentBytes(log);
-	check(b > 12000 && b < 13600, "the clip sent whole: " + std::to_string(b) + " bytes for 12,800");
+	// (and the 10 ms of silence it starts with: 1,280 bytes)
+	check(b > 13300 && b < 14900, "the clip sent whole: " + std::to_string(b) + " bytes for 12,800 and 1,280 of silence");
 	check(log.find("first 3000") != std::string::npos, "its samples as they are");
 
 	// Settings > Volume: the file's new level at the next sound
@@ -91,9 +95,12 @@ int main()
 	check(readLog().find("disable_chn") == std::string::npos, "still open between sounds");
 
 	// a game starting: closed now
+	{ std::ofstream(logPath, std::ios::trunc); }
 	s.release(true);
-	check(readLog().find("disable_chn") != std::string::npos && readLog().find("\ndisable\n") != std::string::npos,
+	log = readLog();
+	check(log.find("disable_chn") != std::string::npos && log.find("\ndisable\n") != std::string::npos,
 		"closed when a game starts");
+	check(log.find("volume -60") < log.find("disable_chn"), "at -60 dB before it stops");
 
 	// after the quiet seconds: closed by itself
 	{ std::ofstream(logPath, std::ios::trunc); }
@@ -102,6 +109,15 @@ int main()
 	check(readLog().find("disable") == std::string::npos, "open a second after a sound");
 	wait(5000);
 	check(readLog().find("disable_chn") != std::string::npos, "closed 5 s after the last sound");
+
+	// volume 0: silence, MI AO not even opened
+	wait(100);
+	{ std::ofstream(logPath, std::ios::trunc); }
+	{ std::ofstream(dir + "/bf/volume") << "0\n"; }
+	s.play("select");
+	wait(300);
+	log = readLog();
+	check(log.find("enable_chn") == std::string::npos && log.find("send") == std::string::npos, "nothing at volume 0");
 
 	std::string rm = "rm -rf '" + dir + "'";
 	if (system(rm.c_str()) != 0) {}
