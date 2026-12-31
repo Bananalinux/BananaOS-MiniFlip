@@ -77,6 +77,8 @@ for want in "Games > Game Boy Advance" "Game Boy Advance > Screen border" "Look 
     "Games > Box art" "Box art > Fetch box art" "Box art > Systems" "Box art systems > Game Boy Advance"; do
     echo "$rows" | grep -qx "$want" || { echo "FAIL flip settings rows: no $want"; fail=1; }
 done
+# only the systems with games: the fixture's Game Boy has none (every system in systems.conf was a row, 2026-12-31)
+echo "$rows" | grep -qx "Games > Game Boy" && { echo "FAIL flip settings rows: Games lists the Game Boy, which has no games"; fail=1; }
 # and the GBA page's Emulator with the card's two cores (BANANA_LIBRETRO: made-up ones), gpSP first: it was left out on
 # the Flip, and gpSP or BananaGBA couldn't be picked (a tester, 2026-12-30). With no cores, no row (above)
 LR="$OUT/flip-libretro"; mkdir -p "$LR"; : > "$LR/gpsp_libretro.so"; : > "$LR/bananagba_libretro.so"

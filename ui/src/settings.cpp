@@ -2303,8 +2303,10 @@ namespace banana
 		// (and its Emulator, core.<system>, which run-bananafront-flip reads: it was left out, and gpSP or BananaGBA
 		// couldn't be picked, "I don't see any option of switching between gpSP or BananaGBA", a tester)
 		static const char* const SYSTEM_ROWS[] = { "core.", "ra_border.", "ra_colour.", "ra_gb_palette.", "ra_swap_ab.", "ra_swap_xy." };
-		std::map<std::string, std::string> onCard;	// the systems on the card: id, name
-		for (auto& sy : shelfSystems) onCard[sy.first] = sy.second;
+		// the systems with games on the card: id, name (systems.conf's every one listed 23 rows, most of them empty, once
+		// the Flip had more than the GBA, 2026-12-31)
+		std::map<std::string, std::string> onCard;
+		for (auto& sy : shelfSystems) if (gameSystems.count(sy.first)) onCard[sy.first] = sy.second;
 		// (every system's page keeps its rows: the first run, from build(), is before the card's systems are known, and
 		// the pages aren't made again; a page is reached only from its row in Games)
 		std::set<std::string> systemPages;

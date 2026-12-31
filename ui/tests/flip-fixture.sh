@@ -18,12 +18,18 @@ for g in "Orchard Tales:#3f8f3a:#1d3d1a" "Starfall Raiders:#202060:#05051a" "Pee
     label "$D/roms/gba/media/box/$name.png" "$c1" "$c2" "$name"
     n=$((n + 1))
 done
-# Game Boy Advance only, as the Flip's first image has it
+# the Game Boy Advance's games, and a system with none (the Game Boy: no row of its own in Settings > Games)
 cat > "$D/systems.conf" <<'CONF'
 [gba]
 name = Game Boy Advance
 maker = Nintendo
 ext = gba zip 7z
+run = /usr/libexec/banana/run-gba %ROM%
+
+[gb]
+name = Game Boy
+maker = Nintendo
+ext = gb zip 7z
 run = /usr/libexec/banana/run-gba %ROM%
 CONF
 # play stats for two games (plays, seconds, last played), a favourite: library.cpp's files
