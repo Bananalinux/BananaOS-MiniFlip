@@ -32,6 +32,9 @@
 #include "../third_party/stb_image.h"
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #include "../third_party/stb_image_write.h"
+#ifdef __GLIBC__
+#include <malloc.h>
+#endif
 #include <algorithm>
 #include <atomic>
 #include <cctype>
@@ -359,6 +362,10 @@ namespace
 	bool savePicture(const std::string& data, const std::string& path, int max, bool png = false)
 	{
 		int w, h, n;
+		// refuse a picture whose full decode would dwarf the handheld (8 MP RGBA is 32 MB, a third of the Flip's
+		// RAM): no cover the collections serve is near it, and the one that was would end the scrape, not shrink
+		if (!stbi_info_from_memory((const unsigned char*)data.data(), (int)data.size(), &w, &h, &n) || w <= 0 || h <= 0 || w > 4096 || h > 4096 || (long long)w * h > 8000000)
+			return false;
 		unsigned char* px = stbi_load_from_memory((const unsigned char*)data.data(), (int)data.size(), &w, &h, &n, 4);
 		if (!px) return false;
 		double k = std::min(1.0, std::min((double)max / w, (double)max / h));
@@ -710,6 +717,19 @@ namespace
 int main(int argc, char** argv)
 {
 	bool force = argc > 1 && !strcmp(argv[1], "--force");
+	// a handheld with little memory (the Flip: ~100 MB to Linux, no swap): the menu's own terms (main.cpp) --
+	// one malloc arena, not one a thread, and a low trim threshold, so a decoded picture's blocks go back
+	// instead of sitting in an arena until the process is killed for memory. One worker thread below, too.
+	const bool smallMem = banana::smallMemory();
+#ifdef __GLIBC__
+	if (smallMem)
+	{
+		mallopt(M_ARENA_MAX, 1);
+		mallopt(M_MMAP_THRESHOLD, 128 * 1024);
+		mallopt(M_TRIM_THRESHOLD, 256 * 1024);
+	}
+#endif
+	const int boxMax = smallMem ? 256 : 512;	// (the Flip's shelf draws a cart label, not a 512 px cover)
 	// Settings > System > Box art from (settings.conf's boxart_source): libretro (libretro-thumbnails), both
 	// (libretro, then TwilightBoxart for the covers it has none of) or twilight (TwilightBoxart first, libretro for the
 	// rest); TwilightBoxart's server in boxart_twilight_url
@@ -844,20 +864,23 @@ int main(int argc, char** argv)
 		if (box.empty()) { printf("ERROR no cover by that name\n"); return 1; }
 		mkdir((dir + "/media").c_str(), 0755);
 		mkdir((dir + "/media/box").c_str(), 0755);
-		if (!savePicture(box, dir + "/media/box/" + stem + ".jpg", 512)) { printf("ERROR the card can't be written\n"); return 1; }
+		if (!savePicture(box, dir + "/media/box/" + stem + ".jpg", boxMax)) { printf("ERROR the card can't be written\n"); return 1; }
 		unlink((dir + "/media/box/" + stem + ".png").c_str());	// (an older PNG would win over it)
 		// (and libretro's own copy, for a screen given libretro's cover: the name picked is libretro's)
-		if (access((dir + "/media/box-libretro").c_str(), F_OK) == 0) savePicture(box, dir + "/media/box-libretro/" + stem + ".jpg", 512);
-		std::string title = get(base + "Named_Titles/" + esc(name) + ".png");
-		if (title.empty()) title = get(ghBase + "Named_Titles/" + esc(name) + ".png");
+		if (access((dir + "/media/box-libretro").c_str(), F_OK) == 0) savePicture(box, dir + "/media/box-libretro/" + stem + ".jpg", boxMax);
+		// the Flip fetches the box alone in a scrape (its shelf shows the box only: boxOnly below), and a game's
+		// own fetch is the same job: no title screens or logos there either
+		const bool boxOnlyMatch = banana::detectBoard() == "mmflip";
+		std::string title = boxOnlyMatch ? std::string() : get(base + "Named_Titles/" + esc(name) + ".png");
+		if (!boxOnlyMatch && title.empty()) title = get(ghBase + "Named_Titles/" + esc(name) + ".png");
 		if (!title.empty())
 		{
 			mkdir((dir + "/media/label").c_str(), 0755);
 			if (savePicture(title, dir + "/media/label/" + stem + ".jpg", 320)) unlink((dir + "/media/label/" + stem + ".png").c_str());
 		}
-		std::string logo = std::string(argv[2]) == "nds" ? std::string() : get(base + "Named_Logos/" + esc(name) + ".png");
-		if (logo.empty() && std::string(argv[2]) != "nds") logo = get(ghBase + "Named_Logos/" + esc(name) + ".png");
-		if (logo.empty())	// (PSP, arcade: LaunchBox's)
+		std::string logo = boxOnlyMatch || std::string(argv[2]) == "nds" ? std::string() : get(base + "Named_Logos/" + esc(name) + ".png");
+		if (logo.empty() && !boxOnlyMatch && std::string(argv[2]) != "nds") logo = get(ghBase + "Named_Logos/" + esc(name) + ".png");
+		if (logo.empty() && !boxOnlyMatch)	// (PSP, arcade: LaunchBox's)
 			if (std::string u = launchboxLogo(launchboxLogos(argv[2]), name); !u.empty()) logo = get(u);
 		if (!logo.empty())
 		{
@@ -939,7 +962,7 @@ int main(int argc, char** argv)
 		// the games' logos (a layout theme's "marquee"; a DS game shows its own icon instead)
 		LibretroIndex li = libretroIndex(lr->second, sys.id != "nds" && !boxOnly);
 		std::string base = li.picBase;
-		std::vector<std::string> boxes = li.boxes, titles = li.titles, logos = li.logos;
+		std::vector<std::string> boxes = std::move(li.boxes), titles = std::move(li.titles), logos = std::move(li.logos);
 		if (!li.ok) indexFailed = true;
 		Logos lb = logos.empty() ? launchboxLogos(sys.id) : Logos();	// (PSP, arcade: none there)
 		std::map<std::string, std::vector<std::string>> byBox, byTitle, byBoxW, byTitleW, byLogo, byLogoW;
@@ -949,7 +972,10 @@ int main(int argc, char** argv)
 		std::string meta = META_URL + "/";
 		genres[sys.id] = datField(get(meta + "genre/" + esc(lr->second) + ".dat"), "genre");
 		years[sys.id] = datField(get(meta + "releaseyear/" + esc(lr->second) + ".dat"), "releaseyear");
-		for (auto& [folder, field] : DETAILS) details[sys.id][folder] = datField(get(meta + folder + "/" + esc(lr->second) + ".dat"), field);
+		// the detail DATs (developer, publisher, players, rating) are four more maps held for the whole run:
+		// nothing the Flip shows reads them, and its RAM is the menu's first (genre and year above stay)
+		if (!smallMem)
+			for (auto& [folder, field] : DETAILS) details[sys.id][folder] = datField(get(meta + folder + "/" + esc(lr->second) + ".dat"), field);
 		std::map<std::string, Set> sets;
 		if (ARCADE.count(sys.id)) sets = setNames(get(meta + "fbneo-split/" + esc(lr->second) + ".dat"));
 		auto best = [](const std::vector<std::string>& c, const std::string& stem)
@@ -1020,7 +1046,12 @@ int main(int argc, char** argv)
 		total += count;
 	}
 
-	// the pictures, eight at a time (the time goes to waiting for the server, not the CPU)
+	// the index maps above are freed here; hand their memory back before the pictures' peaks on a small handheld
+#ifdef __GLIBC__
+	if (smallMem) malloc_trim(0);
+#endif
+	// the pictures, eight at a time (the time goes to waiting for the server, not the CPU); one at a time on
+	// a small handheld: two cores it has not, eight decodes at once do not fit its RAM, and the wait is the network's
 	std::atomic<int> next{0}, done{0}, found{0};
 	auto worker = [&]
 	{
@@ -1068,7 +1099,7 @@ int main(int argc, char** argv)
 					mkdir((j.dir + "/media").c_str(), 0755);
 					mkdir((j.dir + "/media/box").c_str(), 0755);
 					for (auto& src : order) if ((d = ask(src)), !d.empty()) { from = src; break; }
-					got = !d.empty() && savePicture(d, boxPath, 512);
+					got = !d.empty() && savePicture(d, boxPath, boxMax);
 				}
 			}
 			// the sources a screen names for this game, each in its own folder (the one just fetched not asked again)
@@ -1080,7 +1111,7 @@ int main(int argc, char** argv)
 				if (dd.empty()) continue;
 				mkdir((j.dir + "/media").c_str(), 0755);
 				mkdir((j.dir + "/media/" + banana::boxart::mediaKind(src)).c_str(), 0755);
-				savePicture(dd, p, 512);
+				savePicture(dd, p, boxMax);
 			}
 			if (!boxOnly && !j.title.empty() && (force || (access(labelPath.c_str(), F_OK) != 0 && access(labelPng.c_str(), F_OK) != 0)))
 			{
@@ -1098,12 +1129,15 @@ int main(int argc, char** argv)
 				if (!d.empty()) savePicture(d, logoPath, 320, true);
 			}
 			if (got) found++;
+#ifdef __GLIBC__
+			if (smallMem) malloc_trim(0);	// (a picture's blocks back, not held to the next job's peak)
+#endif
 			int n = ++done;
 			status("running " + std::to_string(n) + " " + std::to_string(total) + " " + j.sys.name + "|" + j.stem);
 		}
 	};
 	std::vector<std::thread> pool;
-	for (int t = 0; t < 8; t++) pool.emplace_back(worker);
+	for (int t = 0; t < (smallMem ? 1 : 8); t++) pool.emplace_back(worker);
 	for (auto& t : pool) t.join();
 	if (!misses.empty() || !igdbMisses.empty())
 	{
