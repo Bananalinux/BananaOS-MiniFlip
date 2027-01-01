@@ -5825,6 +5825,7 @@ namespace banana
 		case Key::A:
 		{
 			if (!n || busy) return NONE;
+			if (access(scrapeTool().c_str(), X_OK) != 0) { message = "This build has no box-art fetcher: update to a build that includes banana-scrape."; return MOVED; }
 			// its cover and title screen for this game, over what it had (banana-scrape keeps the match for the
 			// scrapes after)
 			auto q = gamesync::shellQuote;
@@ -8418,6 +8419,7 @@ namespace banana
 			artWords = trim(pw);
 			pw.clear();
 			if (artWords.empty()) { page = GAME; return MOVED; }
+			if (access(scrapeTool().c_str(), X_OK) != 0) { message = "This build has no box-art fetcher: update to a build that includes banana-scrape."; page = GAME; return MOVED; }
 			auto q = gamesync::shellQuote;
 			std::string sys = gameKey.substr(0, gameKey.find('/'));
 			artNames.clear(); asel = atop = 0; artMatching = false;
@@ -9183,6 +9185,10 @@ namespace banana
 	{
 		if (scraping()) return;
 		if (!wifiOn()) { message = "Wi-Fi is off: switch it on in Network first."; return; }
+		// a build without the helper (the v0.8.0-test card shipped none, 2026-12-30): say so now, not as a
+		// scrape that sits at "starting" until the 90 s stale check calls it stopped
+		{ const char* prog = getenv("BANANA_SCRAPE"); std::string tool = prog && *prog ? prog : "/usr/bin/banana-scrape";
+			if (access(tool.c_str(), X_OK) != 0) { message = "This build has no box-art fetcher: update to a build that includes banana-scrape."; return; } }
 		std::ofstream(runDir + "/scrape.status") << "running 0 0 |starting\n";
 		// the line just written, not empty: scraping() is true at once, so a second start is refused and followArt
 		// (Settings closed) polls it - an empty line would leave an auto-started fetch unfollowed (#289)

@@ -19,7 +19,8 @@
 #   LIBCURL        libcurl.so.4 for the Flip, with TLS (Mbed TLS) and its CA bundle at
 #                  /usr/share/banana/ca-certificates.crt (configure --with-ca-bundle): the stock firmware has no curl
 #   CACERT         the CA certificates as one PEM file (Mozilla's, as a distribution's ca-certificates.crt)
-#                  (the three optional together: no box art without; "it doesn't work", a tester, 2026-12-30)
+#                  (the three required together unless BANANA_ALLOW_NO_SCRAPE=1: a card without them has no
+#                  box art at all, and the tester finds out on the device, not here -- "it doesn't work", 2026-12-30)
 # For a card to develop on (optional; written into <out>/banana, the card's own folder, not into the zip):
 #   DEV_KEY        a public key that may log in as root over SSH (SSH switched on)
 #   DEV_WIFI       a wpa_supplicant network block for banana/wifi.conf
@@ -32,6 +33,14 @@ for v in BANANA_UI BANANAFRONT FLIPD DROPBEAR CORES SYSROOT; do
     eval "p=\${$v:-}"
     [ -n "$p" ] && [ -e "$p" ] || { echo "make-card.sh: $v (the built program) isn't there: '$p'" >&2; exit 1; }
 done
+# box art is a feature the menu offers unconditionally; a card missing the helper must not be made by
+# accident (the v0.8.0-test release shipped without it). BANANA_ALLOW_NO_SCRAPE=1 is the deliberate exception.
+if [ -z "${BANANA_ALLOW_NO_SCRAPE:-}" ]; then
+    for v in SCRAPE LIBCURL CACERT; do
+        eval "p=\${$v:-}"
+        if [ -z "$p" ] || [ ! -e "$p" ]; then echo "make-card.sh: $v (box art) isn't there: '$p' -- refusing to make a card without box art (or set BANANA_ALLOW_NO_SCRAPE=1)" >&2; exit 1; fi
+    done
+fi
 rm -rf "$OUT"; mkdir -p "$OUT"
 S=$OUT/.banana
 
@@ -55,7 +64,7 @@ if [ -n "$SCRAPE" ] && [ -n "$LIBCURL" ] && [ -n "$CACERT" ]; then
     cp "$SCRAPE" "$S/usr/bin/banana-scrape"; cp "$LIBCURL" "$S/usr/lib/libcurl.so.4"
     cp "$CACERT" "$S/usr/share/banana/ca-certificates.crt"
 else
-    echo "make-card.sh: no SCRAPE, LIBCURL and CACERT: a card without box art" >&2
+    echo "make-card.sh: BANANA_ALLOW_NO_SCRAPE set: a card without box art" >&2
 fi
 # the hook the stock firmware runs
 text "$HERE/runtime.sh" "$OUT/.tmp_update/runtime.sh"
